@@ -2,7 +2,8 @@ import AppKit
 
 final class RectangleAnnotation: Annotation {
     let id: UUID
-    let type: ToolType = .rectangle
+    var type: ToolType { isCover ? .cover : .rectangle }
+    let isCover: Bool
     var zOrder: Int = 0
     var isVisible: Bool = true
 
@@ -24,9 +25,11 @@ final class RectangleAnnotation: Annotation {
         fillColor: NSColor?,
         strokeWidth: CGFloat,
         cornerRadius: CGFloat = 0,
-        rotationDegrees: CGFloat = 0
+        rotationDegrees: CGFloat = 0,
+        isCover: Bool = false
     ) {
         self.id = id
+        self.isCover = isCover
         self.rect = rect
         self.strokeColor = strokeColor
         self.fillColor = fillColor
@@ -41,6 +44,14 @@ final class RectangleAnnotation: Annotation {
         context.translateBy(x: center.x, y: center.y)
         context.rotate(by: rotationRadians)
         context.translateBy(x: -center.x, y: -center.y)
+
+        // A redaction must remain opaque regardless of the active drawing style.
+        if isCover {
+            context.setFillColor(NSColor.black.cgColor)
+            context.fill(rect.integral)
+            context.restoreGState()
+            return
+        }
 
         let path: CGPath
         if cornerRadius > 0 {
@@ -76,7 +87,8 @@ final class RectangleAnnotation: Annotation {
             fillColor: fillColor,
             strokeWidth: strokeWidth,
             cornerRadius: cornerRadius,
-            rotationDegrees: rotationDegrees
+            rotationDegrees: rotationDegrees,
+            isCover: isCover
         )
         copy.zOrder = zOrder
         copy.isVisible = isVisible
@@ -111,5 +123,13 @@ final class RectangleAnnotation: Annotation {
             x: center.x + (dx * cos(angle)) - (dy * sin(angle)),
             y: center.y + (dx * sin(angle)) + (dy * cos(angle))
         )
+    }
+}
+
+extension CanvasState {
+    /// Effects sample the source bitmap. Keep covers above those sampled pixels.
+    var renderOrder: [any Annotation] {
+        guard annotations.contains(where: { $0.type == .cover }) else { return annotations }
+        return annotations.filter { $0.type != .cover } + annotations.filter { $0.type == .cover }
     }
 }

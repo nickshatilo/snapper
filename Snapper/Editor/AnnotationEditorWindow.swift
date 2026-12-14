@@ -11,13 +11,14 @@ final class AnnotationEditorWindow: NSObject, NSWindowDelegate {
     static var saveOptionsProvider: (() -> CaptureOptions)?
 
     private let id = UUID()
-    private let window: NSWindow
+    let window: NSWindow
     private let canvasState: CanvasState
 
-    private init(image: CGImage, scale: CGFloat) {
+    init(image: CGImage, scale: CGFloat, styleDefaults: UserDefaults = .standard) {
         let canvasState = CanvasState(image: image, scale: scale)
         let toolManager = ToolManager()
-        let view = AnnotationEditorView(canvasState: canvasState, toolManager: toolManager)
+        EditorStyle.restore(into: toolManager, from: styleDefaults)
+        let view = AnnotationEditorView(canvasState: canvasState, toolManager: toolManager, styleDefaults: styleDefaults)
         let hostingController = NSHostingController(rootView: view)
 
         let visibleFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -28,7 +29,12 @@ final class AnnotationEditorWindow: NSObject, NSWindowDelegate {
         let targetWidth = min(CGFloat(image.width), maxWindowWidth - chromeWidth) + chromeWidth
         let targetHeight = min(CGFloat(image.height), maxWindowHeight - chromeHeight) + chromeHeight
 
-        let window = NSWindow(contentViewController: hostingController)
+        let window = EditorWindow(contentViewController: hostingController)
+        window.document = canvasState
+        window.tools = toolManager
+        window.styleMask.insert(.fullSizeContentView)
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
         window.title = "Annotation Editor"
         // A Swift strong reference plus the AppKit default (release on close)
         // double-releases the window during close.
@@ -111,5 +117,40 @@ final class AnnotationEditorWindow: NSObject, NSWindowDelegate {
                 self?.trackDocumentEdited()
             }
         }
+    }
+}
+
+/// Keep shortcuts scoped to this document. The field editor and OCR selection
+/// own normal text copying while active.
+private final class EditorWindow: NSWindow {
+    weak var document: CanvasState?
+    weak var tools: ToolManager?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard let state = document, event.modifierFlags.contains(.command),
+              event.modifierFlags.intersection([.option, .control]).isEmpty else {
+            return super.performKeyEquivalent(with: event)
+        }
+        let shifted = event.modifierFlags.contains(.shift)
+        let key = event.charactersIgnoringModifiers?.lowercased()
+        if key == "k", !shifted {
+            guard !event.isARepeat, !state.isInteracting else { return true }
+            state.commitPendingEdits()
+            state.showCommands.toggle()
+            if !state.showCommands { state.focusCanvas?() }
+            return true
+        }
+        if state.showCommands { return super.performKeyEquivalent(with: event) }
+        if key == "s" {
+            let options = AnnotationEditorWindow.saveOptionsProvider?() ?? CaptureOptions()
+            if shifted { EditorExporter.saveAs(state, jpegQuality: options.jpegQuality) }
+            else { EditorExporter.save(state, options: options) }
+            return true
+        }
+        if key == "c", !shifted, tools?.currentTool != .ocr, !(firstResponder is NSTextView) {
+            EditorExporter.copyToClipboard(state, screen: screen)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
     }
 }

@@ -41,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Core services
         menuBarController = MenuBarController(appState: appState)
         hotkeyManager = HotkeyManager(appState: appState)
+        hotkeyManager?.onBindingsReloaded = { [weak self] in self?.enforceReachability() }
         captureCoordinator = CaptureCoordinator(appState: appState)
 
         // Keep the app reachable even when hotkey permissions are missing.
@@ -335,7 +336,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Can't Hide Menu Bar Icon Yet"
-        alert.informativeText = "Global hotkeys are not active. Keep the menu bar icon visible until Accessibility/Input Monitoring permissions are granted."
+        guard HotkeyManager.hasCaptureShortcut(appState.hotkeyBindings.keys) else {
+            alert.informativeText = "Assign a capture or All-in-One HUD shortcut in Settings before hiding the menu bar icon."
+            alert.addButton(withTitle: "OK")
+            alert.runModal()
+            return
+        }
+        alert.informativeText = "Global hotkeys are not active. Check shortcut conflicts and Accessibility or Input Monitoring permissions."
         alert.addButton(withTitle: "Open Permissions")
         alert.addButton(withTitle: "OK")
         if alert.runModal() == .alertFirstButtonReturn {

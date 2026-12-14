@@ -19,7 +19,7 @@ struct FrozenScreenSnapshot {
     let displays: [Display]
 
     func image(for rect: CGRect, retinaScale: Bool) -> CGImage? {
-        let intersecting = displays.filter { $0.frame.intersects(rect) }
+        let intersecting = displays.filter { !$0.frame.intersection(rect).isEmpty }
         guard !intersecting.isEmpty, rect.width > 0, rect.height > 0 else { return nil }
 
         let outputScale = retinaScale
@@ -155,13 +155,18 @@ final class AreaSelectorWindowController {
     }
 
     private func presentOverlays(showMagnifier: Bool) {
+        let screens = NSScreen.screens
+        guard !screens.isEmpty else {
+            finish(with: nil)
+            return
+        }
         // Delay activation until the current event cycle finishes (for menu-triggered captures).
         DispatchQueue.main.async { [weak self] in
             guard let self, !self.didFinish, !self.didClose else { return }
             NSApp.activate(ignoringOtherApps: true)
         }
 
-        for screen in NSScreen.screens {
+        for screen in screens {
             let window = AreaSelectorWindow(
                 contentRect: screen.frame,
                 styleMask: .borderless,
@@ -317,7 +322,7 @@ final class AreaSelectorWindowController {
         let globalScale = retinaScale ? max(1.0, overlayViews.compactMap { overlayView in
             let overlayID = ObjectIdentifier(overlayView)
             guard let screenFrame = overlayScreenFrames[overlayID],
-                  screenFrame.intersects(globalRect),
+                  !screenFrame.intersection(globalRect).isEmpty,
                   let screenScale = overlayScreenScales[overlayID] else {
                 return nil
             }

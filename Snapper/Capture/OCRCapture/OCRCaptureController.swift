@@ -23,6 +23,24 @@ final class OCRCaptureController {
         }
     }
 
+    enum RecognitionOutcome: Equatable {
+        case failed, empty, clipboardChanged, copy(String)
+
+        init(text: String?, initialChangeCount: Int, currentChangeCount: Int) {
+            guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+                self = .failed
+                return
+            }
+            if text.isEmpty {
+                self = .empty
+            } else if initialChangeCount != currentChangeCount {
+                self = .clipboardChanged
+            } else {
+                self = .copy(text)
+            }
+        }
+    }
+
     func start(options: CaptureOptions? = nil) {
         areaSelectorController?.close()
         areaSelectorController = nil
@@ -36,6 +54,7 @@ final class OCRCaptureController {
                 NotificationCenter.default.post(name: .ocrCaptureDidFinish, object: nil)
                 return
             }
+            let initialChangeCount = NSPasteboard.general.changeCount
             let rect = selection.rect
             // Convert on the main thread; the task below runs off it.
             let cgRect = CoordinateSpace.appKitToCG(rect)
@@ -76,15 +95,25 @@ final class OCRCaptureController {
                 }
 
                 let recognized = try? await TextRecognitionService.recognizeText(in: image)
-                let text = recognized?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
                 await MainActor.run {
                     let center = CGPoint(x: rect.midX, y: rect.midY)
                     let screen = NSScreen.screens.first { $0.frame.contains(center) }
-                    if text.isEmpty {
+                    switch RecognitionOutcome(
+                        text: recognized,
+                        initialChangeCount: initialChangeCount,
+                        currentChangeCount: NSPasteboard.general.changeCount
+                    ) {
+                    case .failed:
+                        PasteboardHelper.showStatus("Text recognition failed", systemImage: "exclamationmark.triangle", on: screen)
+                    case .empty:
                         PasteboardHelper.showStatus("No text found", systemImage: "text.viewfinder", on: screen)
-                    } else {
-                        PasteboardHelper.copyText(text, showsConfirmation: true, confirmationScreen: screen)
+                    case .clipboardChanged:
+                        PasteboardHelper.showStatus("Kept newer clipboard item", systemImage: "clipboard", on: screen)
+                    case .copy(let text):
+                        if !PasteboardHelper.copyText(text, showsConfirmation: true, confirmationScreen: screen) {
+                            PasteboardHelper.showStatus("Couldn’t copy text", systemImage: "exclamationmark.triangle", on: screen)
+                        }
                     }
                     NotificationCenter.default.post(name: .ocrCaptureDidFinish, object: nil)
                 }

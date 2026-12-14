@@ -88,6 +88,8 @@ final class PinnedScreenshotPanel: NSPanel {
     }
 
     override func keyDown(with event: NSEvent) {
+        // A panel that was key when locked can still receive arrow keys.
+        if isLocked && (123...126).contains(event.keyCode) { return }
         let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
         switch event.keyCode {
         case 123: // Left arrow

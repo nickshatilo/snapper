@@ -74,7 +74,8 @@ final class QuickAccessManager {
             width: info.result.width,
             height: info.result.height,
             fileSize: info.fileSize,
-            scale: info.result.scale
+            scale: info.result.scale,
+            originalFile: info.savedURL.flatMap(CaptureFileVersion.init)
         )
         captures.insert(capture, at: 0)
         if captures.count > maxCaptures {
@@ -91,6 +92,17 @@ final class QuickAccessManager {
         } else {
             updatePanelLayout(animated: true)
         }
+    }
+
+    func openInEditor(_ capture: QuickAccessCapture) {
+        guard let image = capture.resolvedImage() else {
+            PasteboardHelper.showStatus("Couldn’t open screenshot", systemImage: "exclamationmark.triangle", on: screen)
+            return
+        }
+        NotificationCenter.default.post(name: .openEditor, object: ImageWrapper(image, scale: capture.scale))
+        // An unchanged editor closes without a save prompt. For unsaved
+        // captures the overlay may be the only way to recover the original.
+        if capture.savedURL != nil { removeCapture(capture.id) }
     }
 
     /// Records that a capture which had no file has been written to `url`, so
@@ -189,6 +201,28 @@ final class QuickAccessManager {
     }
 }
 
+/// The path can be reused while a Quick Access thumbnail is still visible.
+/// Include file identity because copies can preserve modification times.
+struct CaptureFileVersion: Equatable {
+    let device: UInt64
+    let inode: UInt64
+    let size: UInt64
+    let modificationDate: Date
+
+    init?(_ url: URL) {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              attributes[.type] as? FileAttributeType == .typeRegular,
+              let device = attributes[.systemNumber] as? NSNumber,
+              let inode = attributes[.systemFileNumber] as? NSNumber,
+              let size = attributes[.size] as? NSNumber,
+              let date = attributes[.modificationDate] as? Date else { return nil }
+        self.device = device.uint64Value
+        self.inode = inode.uint64Value
+        self.size = size.uint64Value
+        modificationDate = date
+    }
+}
+
 struct QuickAccessCapture: Identifiable {
     let id: UUID
     let recordID: UUID
@@ -201,6 +235,19 @@ struct QuickAccessCapture: Identifiable {
     let height: Int
     let fileSize: Int
     let scale: CGFloat
+    var originalFile: CaptureFileVersion? = nil
+
+    /// Never trash a newer capture (or another document) at a reused path.
+    /// The user can still inspect the file in Finder or dismiss this thumbnail.
+    func trashSavedFile() throws {
+        guard let savedURL, FileManager.default.fileExists(atPath: savedURL.path) else { return }
+        guard let originalFile, CaptureFileVersion(savedURL) == originalFile else {
+            throw TrashError.fileChanged
+        }
+        try FileManager.default.trashItem(at: savedURL, resultingItemURL: nil)
+    }
+
+    enum TrashError: Error { case fileChanged }
 
     /// The same capture, now backed by a file. The in-memory image is kept:
     /// the file may be a lossy copy of it.
@@ -216,7 +263,8 @@ struct QuickAccessCapture: Identifiable {
             width: width,
             height: height,
             fileSize: fileSize,
-            scale: scale
+            scale: scale,
+            originalFile: CaptureFileVersion(url)
         )
     }
 
@@ -229,13 +277,12 @@ struct QuickAccessCapture: Identifiable {
         let cacheKey = savedURL.path as NSString
         // The file can be deleted, replaced, or its name reused by a later
         // capture; only trust the cache while the file is unchanged.
-        let modificationDate = Self.modificationDate(of: savedURL)
-        guard modificationDate != nil else {
+        guard let version = CaptureFileVersion(savedURL) else {
             Self.loadedImageCache.removeObject(forKey: cacheKey)
             return nil
         }
         if let cached = Self.loadedImageCache.object(forKey: cacheKey),
-           cached.modificationDate == modificationDate {
+           cached.version == version {
             return cached.image
         }
 
@@ -244,7 +291,7 @@ struct QuickAccessCapture: Identifiable {
             return nil
         }
         Self.loadedImageCache.setObject(
-            CachedImage(image: cgImage, modificationDate: modificationDate),
+            CachedImage(image: cgImage, version: version),
             forKey: cacheKey,
             cost: cgImage.bytesPerRow * cgImage.height
         )
@@ -257,17 +304,13 @@ struct QuickAccessCapture: Identifiable {
         Self.loadedImageCache.removeObject(forKey: savedURL.path as NSString)
     }
 
-    private static func modificationDate(of url: URL) -> Date? {
-        (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate]) as? Date
-    }
-
     private final class CachedImage {
         let image: CGImage
-        let modificationDate: Date?
+        let version: CaptureFileVersion
 
-        init(image: CGImage, modificationDate: Date?) {
+        init(image: CGImage, version: CaptureFileVersion) {
             self.image = image
-            self.modificationDate = modificationDate
+            self.version = version
         }
     }
 

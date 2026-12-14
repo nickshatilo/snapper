@@ -8,59 +8,56 @@ struct OCRTextBlock: Identifiable, Hashable {
 }
 
 enum TextRecognitionService {
+    private static let maximumDimension = 4800
+
     static func recognizeTextBlocks(in image: CGImage) async throws -> [OCRTextBlock] {
-        try await withCheckedThrowingContinuation { continuation in
-            let downscaled = downscaledImageIfNeeded(image)
-            let ocrImage = downscaled?.image ?? image
-            let scaleToOriginal = 1.0 / (downscaled?.scale ?? 1.0)
-            let ocrWidth = CGFloat(ocrImage.width)
-            let ocrHeight = CGFloat(ocrImage.height)
+        try Task.checkCancellation()
+        guard image.height > maximumDimension else {
+            return try lines(from: recognizeStrip(image)).flatMap { $0 }
+        }
 
-            // On failure Vision both calls the completion handler with the error
-            // and throws from `perform`; resuming twice would trap. `perform` runs
-            // the handler synchronously on this thread, so a plain flag suffices.
-            var didResume = false
-            func resume(_ result: Result<[OCRTextBlock], Error>) {
-                guard !didResume else { return }
-                didResume = true
-                continuation.resume(with: result)
-            }
+        // Shrinking a long scrolling capture to one Vision request can make
+        // small text illegible. Give each strip context on both sides, but
+        // take a word only from the strip containing its centre.
+        let margin = 128
+        let rows = maximumDimension - 2 * margin
+        let count = (image.height + rows - 1) / rows
+        var blocks: [OCRTextBlock] = []
+        for index in 0..<count {
+            try Task.checkCancellation()
+            try autoreleasepool {
+                let top = index * image.height / count
+                let bottom = (index + 1) * image.height / count
+                let start = max(0, top - margin)
+                let end = min(image.height, bottom + margin)
+                let crop = CGRect(x: 0, y: start, width: image.width, height: end - start)
+                guard let strip = image.cropping(to: crop) else { throw CaptureError.cropFailed }
 
-            let request = VNRecognizeTextRequest { request, error in
-                if let error {
-                    resume(.failure(error))
-                    return
+                // CGImage crops count down from the top. Vision and the
+                // editor count up from the bottom of their respective images.
+                for word in try recognizeStrip(strip) {
+                    let rect = word.imageRect.offsetBy(dx: 0, dy: CGFloat(image.height - end))
+                    let row = CGFloat(image.height) - rect.midY
+                    guard row >= CGFloat(top), row < CGFloat(bottom) else { continue }
+                    blocks.append(OCRTextBlock(text: word.text, imageRect: rect))
                 }
-
-                let observations = request.results as? [VNRecognizedTextObservation] ?? []
-                let recognizedBlocks = observations.flatMap {
-                    blocksFromObservation(
-                        from: $0,
-                        ocrWidth: ocrWidth,
-                        ocrHeight: ocrHeight,
-                        scaleToOriginal: scaleToOriginal
-                    )
-                }
-                let readingOrder = lines(from: recognizedBlocks).flatMap { $0 }
-
-                resume(.success(Array(readingOrder.prefix(2000))))
             }
+        }
+        return lines(from: blocks).flatMap { $0 }
+    }
 
-            request.recognitionLevel = .accurate
-            request.usesLanguageCorrection = true
-            request.automaticallyDetectsLanguage = true
-            request.minimumTextHeight = 0
+    private static func recognizeStrip(_ image: CGImage) throws -> [OCRTextBlock] {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+        request.automaticallyDetectsLanguage = true
+        request.minimumTextHeight = 0
 
-            let handler = VNImageRequestHandler(cgImage: ocrImage, options: [:])
-            do {
-                try handler.perform([request])
-            } catch {
-                resume(.failure(error))
-            }
-            if !didResume {
-                // Defensive: never leave the caller suspended forever.
-                resume(.success([]))
-            }
+        let input = downscaledImageIfNeeded(image) ?? image
+        try VNImageRequestHandler(cgImage: input, options: [:]).perform([request])
+        // Vision boxes are normalized, even when the input was downscaled.
+        return (request.results ?? []).flatMap {
+            blocksFromObservation(from: $0, ocrWidth: CGFloat(image.width), ocrHeight: CGFloat(image.height))
         }
     }
 
@@ -152,8 +149,8 @@ enum TextRecognitionService {
             .joined(separator: "\n")
     }
 
-    private static func downscaledImageIfNeeded(_ image: CGImage) -> (image: CGImage, scale: CGFloat)? {
-        let maxDimension: CGFloat = 4800
+    private static func downscaledImageIfNeeded(_ image: CGImage) -> CGImage? {
+        let maxDimension = CGFloat(maximumDimension)
         let width = CGFloat(image.width)
         let height = CGFloat(image.height)
         let scale = min(1.0, maxDimension / max(width, height))
@@ -175,35 +172,31 @@ enum TextRecognitionService {
 
         context.interpolationQuality = .high
         context.draw(image, in: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight))
-        guard let result = context.makeImage() else { return nil }
-        return (result, scale)
+        return context.makeImage()
     }
 
     private static func imageRect(
         from normalizedRect: CGRect,
         width: CGFloat,
-        height: CGFloat,
-        scaleToOriginal: CGFloat = 1.0
+        height: CGFloat
     ) -> CGRect {
         CGRect(
-            x: normalizedRect.minX * width * scaleToOriginal,
-            y: normalizedRect.minY * height * scaleToOriginal,
-            width: normalizedRect.width * width * scaleToOriginal,
-            height: normalizedRect.height * height * scaleToOriginal
+            x: normalizedRect.minX * width,
+            y: normalizedRect.minY * height,
+            width: normalizedRect.width * width,
+            height: normalizedRect.height * height
         ).integral
     }
 
     private static func blocksFromObservation(
         from observation: VNRecognizedTextObservation,
         ocrWidth: CGFloat,
-        ocrHeight: CGFloat,
-        scaleToOriginal: CGFloat
+        ocrHeight: CGFloat
     ) -> [OCRTextBlock] {
         let tokenLevel = tokenBlocks(
             from: observation,
             imageWidth: ocrWidth,
-            imageHeight: ocrHeight,
-            scaleToOriginal: scaleToOriginal
+            imageHeight: ocrHeight
         )
         if !tokenLevel.isEmpty {
             return tokenLevel
@@ -212,8 +205,7 @@ enum TextRecognitionService {
         guard let lineLevel = lineBlock(
             from: observation,
             imageWidth: ocrWidth,
-            imageHeight: ocrHeight,
-            scaleToOriginal: scaleToOriginal
+            imageHeight: ocrHeight
         ) else {
             return []
         }
@@ -223,8 +215,7 @@ enum TextRecognitionService {
     private static func lineBlock(
         from observation: VNRecognizedTextObservation,
         imageWidth: CGFloat,
-        imageHeight: CGFloat,
-        scaleToOriginal: CGFloat
+        imageHeight: CGFloat
     ) -> OCRTextBlock? {
         guard let topCandidate = observation.topCandidates(1).first else { return nil }
         let text = topCandidate.string.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -233,8 +224,7 @@ enum TextRecognitionService {
         let rect = imageRect(
             from: observation.boundingBox,
             width: imageWidth,
-            height: imageHeight,
-            scaleToOriginal: scaleToOriginal
+            height: imageHeight
         )
         guard rect.width > 1, rect.height > 1 else { return nil }
         return OCRTextBlock(text: text, imageRect: rect)
@@ -243,8 +233,7 @@ enum TextRecognitionService {
     private static func tokenBlocks(
         from observation: VNRecognizedTextObservation,
         imageWidth: CGFloat,
-        imageHeight: CGFloat,
-        scaleToOriginal: CGFloat
+        imageHeight: CGFloat
     ) -> [OCRTextBlock] {
         guard let candidate = observation.topCandidates(1).first else { return [] }
 
@@ -259,8 +248,7 @@ enum TextRecognitionService {
             let rect = imageRect(
                 from: box.boundingBox,
                 width: imageWidth,
-                height: imageHeight,
-                scaleToOriginal: scaleToOriginal
+                height: imageHeight
             )
             guard rect.width > 1, rect.height > 1 else { return [] }
             blocks.append(OCRTextBlock(text: String(fullText[range]), imageRect: rect))

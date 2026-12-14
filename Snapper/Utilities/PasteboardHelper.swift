@@ -76,10 +76,10 @@ enum PasteboardHelper {
     @discardableResult
     static func copyText(
         _ text: String,
+        to pasteboard: NSPasteboard = .general,
         showsConfirmation: Bool = false,
         confirmationScreen: NSScreen? = nil
     ) -> Bool {
-        let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         return finishCopy(
             pasteboard.setString(text, forType: .string),

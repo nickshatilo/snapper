@@ -11,13 +11,18 @@ final class UndoRedoManager {
     /// drag or colour-well session) merge into a single undo entry as long as
     /// each arrives within this interval of the previous one.
     private let coalescingInterval: TimeInterval = 1.0
-    private var undoStack: [UndoAction] = []
-    private var redoStack: [UndoAction] = []
+    private struct Entry {
+        let action: UndoAction
+        let before: Int
+        let after: Int
+    }
+    private var undoStack: [Entry] = []
+    private var redoStack: [Entry] = []
     @ObservationIgnored private var coalescingKey: String?
     @ObservationIgnored private var lastCoalescedRecordDate: Date = .distantPast
-    /// Set once trimming drops undo entries; from then on an empty undo stack
-    /// no longer means the document is back where it started.
-    @ObservationIgnored private var hasTrimmedUndoHistory = false
+    /// Unlike the cache revision, this follows undo and redo back to the
+    /// saved content. Each new edit gets a unique ID, even after branching.
+    private(set) var contentRevision = 0
 
     /// Increases on every change to the document history and never goes
     /// back, so comparing against a remembered value tells whether anything
@@ -27,11 +32,36 @@ final class UndoRedoManager {
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
     var undoCount: Int { undoStack.count }
-    /// True while undoing has returned the document to its initial contents.
-    var isAtInitialState: Bool { undoStack.isEmpty && !hasTrimmedUndoHistory }
+
+    func endCoalescing() {
+        coalescingKey = nil
+    }
 
     func recordAdd(annotation: any Annotation, state: CanvasState) {
         record(.add(annotation))
+    }
+
+    func recordAdditions(_ items: [any Annotation]) {
+        guard let first = items.first else { return }
+        record(items.count == 1 ? .add(first) : .group(items.map { .add($0) }))
+    }
+
+    /// Frame edits are independent of the image and annotations. Store
+    /// their values directly so slider drags never retain image snapshots.
+    func recordPresentation(old: PresentationFrame, new: PresentationFrame, coalescingKey key: String?) {
+        let now = Date()
+        if canCoalesce(key, at: now), case .presentation(let original, _)? = undoStack.last?.action {
+            replaceTop(with: original == new ? nil : .presentation(old: original, new: new))
+        } else {
+            record(.presentation(old: old, new: new))
+            coalescingKey = key
+        }
+        lastCoalescedRecordDate = now
+    }
+
+    private func canCoalesce(_ key: String?, at date: Date) -> Bool {
+        key != nil && key == coalescingKey && redoStack.isEmpty &&
+            date.timeIntervalSince(lastCoalescedRecordDate) < coalescingInterval
     }
 
     /// Records several removals as one undo step. `removals` must be listed in
@@ -61,23 +91,14 @@ final class UndoRedoManager {
         guard !changes.isEmpty else { return }
         let now = Date()
 
-        if let key,
-           key == coalescingKey,
-           now.timeIntervalSince(lastCoalescedRecordDate) < coalescingInterval,
-           redoStack.isEmpty,
-           let last = undoStack.last,
+        if canCoalesce(key, at: now),
+           let last = undoStack.last?.action,
            let merged = mergedModifications(last, with: changes) {
             // A gesture that ends where it started (e.g. a toggle flipped on
             // and back off) leaves nothing to undo.
             let effective = merged.filter { !Self.isNoOp($0) }
-            if let action = Self.modificationAction(for: effective) {
-                undoStack[undoStack.count - 1] = action
-                lastCoalescedRecordDate = now
-            } else {
-                undoStack.removeLast()
-                coalescingKey = nil
-            }
-            revision += 1
+            replaceTop(with: Self.modificationAction(for: effective))
+            lastCoalescedRecordDate = now
             return
         }
 
@@ -123,10 +144,8 @@ final class UndoRedoManager {
     /// box) so undo doesn't resurrect it.
     @discardableResult
     func discardLastAdd(of id: UUID) -> Bool {
-        guard case .add(let annotation)? = undoStack.last, annotation.id == id else { return false }
-        undoStack.removeLast()
-        coalescingKey = nil
-        revision += 1
+        guard case .add(let annotation)? = undoStack.last?.action, annotation.id == id else { return false }
+        replaceTop(with: nil)
         return true
     }
 
@@ -134,10 +153,9 @@ final class UndoRedoManager {
     /// annotation, so creation and initial edit form a single step.
     @discardableResult
     func replaceLastAdd(with annotation: any Annotation) -> Bool {
-        guard case .add(let existing)? = undoStack.last, existing.id == annotation.id else { return false }
-        undoStack[undoStack.count - 1] = .add(annotation)
+        guard case .add(let existing)? = undoStack.last?.action, existing.id == annotation.id else { return false }
+        replaceTop(with: .add(annotation))
         coalescingKey = nil
-        revision += 1
         return true
     }
 
@@ -150,32 +168,43 @@ final class UndoRedoManager {
 
     func undo(state: CanvasState) {
         coalescingKey = nil
-        guard let action = undoStack.popLast() else { return }
-        applyInverse(action, to: state)
-        redoStack.append(action)
+        guard let entry = undoStack.popLast() else { return }
+        applyInverse(entry.action, to: state)
+        contentRevision = entry.before
+        redoStack.append(entry)
         trim(&redoStack)
         revision += 1
     }
 
     func redo(state: CanvasState) {
         coalescingKey = nil
-        guard let action = redoStack.popLast() else { return }
-        apply(action, to: state)
-        undoStack.append(action)
-        if trim(&undoStack) {
-            hasTrimmedUndoHistory = true
-        }
+        guard let entry = redoStack.popLast() else { return }
+        apply(entry.action, to: state)
+        contentRevision = entry.after
+        undoStack.append(entry)
+        trim(&undoStack)
         revision += 1
     }
 
     private func record(_ action: UndoAction) {
         coalescingKey = nil
-        undoStack.append(action)
-        if trim(&undoStack) {
-            hasTrimmedUndoHistory = true
-        }
-        redoStack.removeAll(keepingCapacity: true)
         revision += 1
+        undoStack.append(Entry(action: action, before: contentRevision, after: revision))
+        contentRevision = revision
+        trim(&undoStack)
+        redoStack.removeAll(keepingCapacity: true)
+    }
+
+    private func replaceTop(with action: UndoAction?) {
+        let previous = undoStack.removeLast()
+        revision += 1
+        if let action {
+            undoStack.append(Entry(action: action, before: previous.before, after: revision))
+            contentRevision = revision
+        } else {
+            contentRevision = previous.before
+            coalescingKey = nil
+        }
     }
 
     /// Folds `changes` into an existing modification entry for the same
@@ -211,18 +240,15 @@ final class UndoRedoManager {
         }
     }
 
-    /// Returns true if any entries were dropped.
-    @discardableResult
-    private func trim(_ stack: inout [UndoAction]) -> Bool {
-        let originalCount = stack.count
+    private func trim(_ stack: inout [Entry]) {
         let overflow = stack.count - maxHistoryDepth
         if overflow > 0 {
             stack.removeFirst(overflow)
         }
 
         var totalBytes = 0
-        for (index, action) in stack.enumerated().reversed() {
-            totalBytes += approximateCost(of: action)
+        for (index, entry) in stack.enumerated().reversed() {
+            totalBytes += approximateCost(of: entry.action)
             if totalBytes > maxImageBudgetBytes, index < stack.count - 1 {
                 // Keep the newer entries; drop everything at and before the
                 // action that crossed the budget.
@@ -230,12 +256,11 @@ final class UndoRedoManager {
                 break
             }
         }
-        return stack.count < originalCount
     }
 
     private func approximateCost(of action: UndoAction) -> Int {
         switch action {
-        case .add, .remove, .modify:
+        case .add, .remove, .modify, .presentation:
             return 1024
         case .group(let actions):
             return actions.reduce(0) { $0 + approximateCost(of: $1) }
@@ -256,7 +281,7 @@ final class UndoRedoManager {
             return true
         }
 
-        guard case .snapshot(_, let lastNew)? = undoStack.last else {
+        guard case .snapshot(_, let lastNew)? = undoStack.last?.action else {
             return false
         }
 
@@ -309,6 +334,8 @@ final class UndoRedoManager {
             state.annotations.removeAll { $0.id == annotation.id }
         case .modify(_, let new):
             replaceAnnotation(with: new, in: state)
+        case .presentation(_, let new):
+            state.presentation = new
         case .group(let actions):
             for action in actions {
                 apply(action, to: state)
@@ -328,6 +355,8 @@ final class UndoRedoManager {
             state.annotations.insert(annotation, at: insertionIndex)
         case .modify(let old, _):
             replaceAnnotation(with: old, in: state)
+        case .presentation(let old, _):
+            state.presentation = old
         case .group(let actions):
             for action in actions.reversed() {
                 applyInverse(action, to: state)
@@ -350,6 +379,7 @@ private enum UndoAction {
     case add(any Annotation)
     case remove(any Annotation, index: Int)
     case modify(old: any Annotation, new: any Annotation)
+    case presentation(old: PresentationFrame, new: PresentationFrame)
     case group([UndoAction])
     case snapshot(old: CanvasState.Snapshot, new: CanvasState.Snapshot)
 }

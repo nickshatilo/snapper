@@ -60,6 +60,10 @@ final class ScrollCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         await frameStore.waitForNextFrame(after: sequence, timeout: timeout)
     }
 
+    var hasStopped: Bool {
+        get async { await frameStore.isFinished }
+    }
+
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         print("Scroll capture stream stopped: \(error)")
         Task {
@@ -94,13 +98,13 @@ final class ScrollCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 
 actor ScrollFrameStore {
     private var latestFrame: ScrollCapturedFrame?
-    private var isFinished = false
+    private(set) var isFinished = false
     private var waiters: [Int: (afterSequence: Int, continuation: CheckedContinuation<ScrollCapturedFrame?, Never>)] = [:]
     private var nextWaiterID = 0
 
     func store(_ frame: ScrollCapturedFrame) {
         // Unstructured tasks can land out of order; never regress to an older frame.
-        guard frame.sequence > (latestFrame?.sequence ?? 0) else { return }
+        guard !isFinished, frame.sequence > (latestFrame?.sequence ?? 0) else { return }
         latestFrame = frame
 
         for (id, waiter) in waiters where frame.sequence > waiter.afterSequence {
@@ -111,6 +115,7 @@ actor ScrollFrameStore {
 
     func finish() {
         isFinished = true
+        latestFrame = nil
         for (_, waiter) in waiters {
             waiter.continuation.resume(returning: nil)
         }

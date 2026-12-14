@@ -3,6 +3,8 @@ import AppKit
 final class TextAnnotation: Annotation {
     /// Default text a newly placed text annotation starts with.
     static let placeholderText = "Text"
+    static let sizeRange: ClosedRange<CGFloat> = 8...512
+    private static let padding = CGSize(width: 4, height: 2)
 
     let id: UUID
     let type: ToolType = .text
@@ -44,16 +46,22 @@ final class TextAnnotation: Annotation {
         self.rotationDegrees = rotationDegrees
     }
 
-    private var textAttributes: [NSAttributedString.Key: Any] {
-        var font = NSFont(name: fontName, size: fontSize) ?? NSFont.systemFont(ofSize: fontSize)
+    func font(at size: CGFloat) -> NSFont {
+        var font = NSFont(name: fontName, size: size)
+            ?? NSFontManager.shared.font(withFamily: fontName, traits: [], weight: 5, size: size)
+            ?? NSFont.systemFont(ofSize: size)
         var traits = NSFontTraitMask()
         if isBold { traits.insert(.boldFontMask) }
         if isItalic { traits.insert(.italicFontMask) }
         if !traits.isEmpty {
             font = NSFontManager.shared.convert(font, toHaveTrait: traits)
         }
+        return font
+    }
+
+    private var textAttributes: [NSAttributedString.Key: Any] {
         return [
-            .font: font,
+            .font: font(at: fontSize),
             .foregroundColor: color,
         ]
     }
@@ -91,7 +99,30 @@ final class TextAnnotation: Annotation {
         return textContainerRect.insetBy(dx: -2, dy: -2).contains(transformedPoint)
     }
 
-    func duplicate() -> any Annotation {
+    /// Project the pointer movement onto the original text diagonal. Measure
+    /// the actual font again so rounding and fixed padding never move the
+    /// opposite corner, even for rotated labels.
+    func resized(from handle: AnnotationResizeHandle, localDelta: CGPoint) -> TextAnnotation {
+        let frame = unrotatedFrame
+        let d = handle.direction
+        let dx = d.x * (frame.width - 2 * Self.padding.width)
+        let dy = d.y * (frame.height - 2 * Self.padding.height)
+        let scale = 1 + (localDelta.x * dx + localDelta.y * dy) / max(1, dx * dx + dy * dy)
+        let copy = copyText()
+        copy.fontSize = min(Self.sizeRange.upperBound, max(Self.sizeRange.lowerBound, (fontSize * scale).rounded()))
+        guard copy.fontSize != fontSize else { return copy }
+        let measured = copy.unrotatedFrame
+        let offset = CGPoint(x: d.x * (measured.width - frame.width) / 2,
+                             y: d.y * (measured.height - frame.height) / 2)
+        let shift = AnnotationGeometry.rotate(point: offset, around: .zero, by: rotationRadians)
+        copy.position.x += frame.midX + shift.x - measured.midX
+        copy.position.y += frame.midY + shift.y - measured.midY
+        return copy
+    }
+
+    func duplicate() -> any Annotation { copyText() }
+
+    func copyText() -> TextAnnotation {
         let copy = TextAnnotation(
             id: id,
             position: position,
@@ -111,8 +142,8 @@ final class TextAnnotation: Annotation {
 
     private var textContainerRect: CGRect {
         let measuredBounds = textMeasuredBounds
-        let paddingX: CGFloat = 4
-        let paddingY: CGFloat = 2
+        let paddingX = Self.padding.width
+        let paddingY = Self.padding.height
         return CGRect(
             x: position.x + measuredBounds.minX - paddingX,
             y: position.y + measuredBounds.minY - paddingY,

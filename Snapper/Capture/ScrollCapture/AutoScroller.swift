@@ -9,6 +9,7 @@ final class AutoScroller {
     enum StepResult {
         case requested
         case reachedEnd
+        case failed
         /// Wheel path only: the pointer is outside the capture region (the
         /// user took it, e.g. toward Stop). Nothing was posted; try again
         /// once it returns.
@@ -186,8 +187,7 @@ final class AutoScroller {
             guard let pointer = CGEvent(source: nil)?.location, region.contains(pointer) else {
                 return .paused
             }
-            postScrollEvent(at: point)
-            return .requested
+            return postScrollEvent(at: point) ? .requested : .failed
         }
     }
 
@@ -270,23 +270,23 @@ final class AutoScroller {
         guard let currentValue = copyNumberAttribute(kAXValueAttribute as CFString, from: scrollBar),
               let minValue = copyNumberAttribute(kAXMinValueAttribute as CFString, from: scrollBar),
               let maxValue = copyNumberAttribute(kAXMaxValueAttribute as CFString, from: scrollBar) else {
-            return .requested
+            return .failed
         }
 
         let range = max(0.0001, maxValue - minValue)
-        if currentValue >= maxValue - 0.001 {
+        if currentValue >= maxValue {
             return .reachedEnd
         }
 
         let newValue = min(maxValue, currentValue + (range * axStepFraction))
         let number = NSNumber(value: newValue)
-        _ = AXUIElementSetAttributeValue(
+        let result = AXUIElementSetAttributeValue(
             scrollBar,
             kAXValueAttribute as CFString,
             number
         )
 
-        return .requested
+        return result == .success ? .requested : .failed
     }
 
     private func movePointer(to point: CGPoint) {
@@ -303,7 +303,7 @@ final class AutoScroller {
 
     /// Posts one wheel step without moving the pointer; callers ensure the
     /// pointer is over the capture region.
-    private func postScrollEvent(at point: CGPoint) {
+    private func postScrollEvent(at point: CGPoint) -> Bool {
         // Negative wheel1 scrolls the page down (content moves up), which is
         // the direction the motion estimator and stitcher are built for.
         guard let event = CGEvent(
@@ -314,11 +314,12 @@ final class AutoScroller {
             wheel2: 0,
             wheel3: 0
         ) else {
-            return
+            return false
         }
 
         event.location = point
         event.post(tap: CGEventTapLocation.cghidEventTap)
+        return true
     }
 
     private static func findVerticalScrollBar(startingAt element: AXUIElement) -> AXUIElement? {

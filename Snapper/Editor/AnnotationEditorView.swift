@@ -1,205 +1,265 @@
 import SwiftUI
 
 struct AnnotationEditorView: View {
-    @State var canvasState: CanvasState
-    @State var toolManager: ToolManager
+    @Bindable var canvasState: CanvasState
+    let toolManager: ToolManager
+    let styleDefaults: UserDefaults
+    @State private var showsFrame = false
+    @State private var showsRedaction = false
 
     var body: some View {
         VStack(spacing: 0) {
-            // Top tool options bar
-            HStack(spacing: 10) {
-                ScrollView(.horizontal) {
-                    ToolOptionsView(canvasState: canvasState, toolManager: toolManager)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .frame(height: 44)
+            if !canvasState.controlsHidden { header }
+            CanvasView(canvasState: canvasState, toolManager: toolManager)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+                .overlay(alignment: .top) {
+                    if let size = canvasState.resizingFontSize, !canvasState.controlsHidden {
+                        Text("\(Int(size)) px")
+                            .font(.callout.monospacedDigit().weight(.medium))
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                            .background(.regularMaterial, in: Capsule())
+                            .padding(.top, 12)
+                            .allowsHitTesting(false)
+                    }
                 }
-                .scrollBounceBehavior(.basedOnSize)
-
-                if canvasState.isOCRProcessing {
-                    Spacer()
-                    ProgressView()
-                        .controlSize(.small)
-                    Text("Reading text...")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else if toolManager.currentTool == .ocr {
-                    Spacer()
-                    Text(
-                        canvasState.recognizedTextRegionCount > 0
-                            ? "Detected \(canvasState.recognizedTextRegionCount) text regions"
-                            : "No text detected"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                .overlay {
+                    if !canvasState.controlsHidden && !canvasState.showCommands && toolManager.currentTool == .textSelect &&
+                        !canvasState.isInteracting && canvasState.selectedAnnotationID != nil {
+                        SelectionInspector(canvasState: canvasState, toolManager: toolManager)
+                    }
                 }
-            }
-            .frame(height: 44)
-            .padding(.trailing, 10)
-            .background(.bar)
-
-            Divider()
-
-            HStack(spacing: 0) {
-                // Left toolbar
-                ToolbarView(toolManager: toolManager)
-                    .frame(width: 54)
-                    .background(.bar)
-                    .zIndex(2)
-
-                Divider()
-                    .zIndex(2)
-
-                // Canvas
-                ZStack {
-                    CanvasView(canvasState: canvasState, toolManager: toolManager)
-                }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color(nsColor: .windowBackgroundColor))
-                    .clipped()
-                    .zIndex(1)
-            }
-
-            Divider()
-
-            // Bottom status bar
-            statusBar
+            if !canvasState.controlsHidden { footer }
         }
         .background(Color(nsColor: .windowBackgroundColor))
-        .focusable()
-        .onKeyPress { keyPress in
-            handleKeyPress(keyPress)
+        .overlay {
+            if canvasState.showCommands {
+                Color.black.opacity(0.13).onTapGesture { closeCommands() }
+                EditorCommands(commands: EditorCommand.available(in: canvasState), perform: perform, dismiss: closeCommands)
+            }
         }
-    }
-
-    private var statusBar: some View {
-        HStack(spacing: 12) {
-            ControlGroup {
-                Button(action: { canvasState.undoManager.undo(state: canvasState) }) {
-                    Label("Undo", systemImage: "arrow.uturn.backward")
-                }
-                .disabled(!canvasState.undoManager.canUndo)
-                .help("Undo (⌘Z)")
-                Button(action: { canvasState.undoManager.redo(state: canvasState) }) {
-                    Label("Redo", systemImage: "arrow.uturn.forward")
-                }
-                .disabled(!canvasState.undoManager.canRedo)
-                .help("Redo (⌘⇧Z)")
+        .ignoresSafeArea(.container, edges: .top)
+        .onChange(of: EditorStyle(toolManager)) { _, style in style.save(to: styleDefaults) }
+        .onKeyPress { key in
+            guard !canvasState.showCommands, !(NSApp.keyWindow?.firstResponder is NSTextView) else { return .ignored }
+            if key.modifiers.isEmpty, let tool = ToolType.allCases.first(where: { $0.shortcutKey == key.characters.uppercased() }) {
+                select(tool)
+                return .handled
             }
-            .labelStyle(.iconOnly)
-            .fixedSize()
-
-            Spacer()
-            Text("\(canvasState.imageWidth) × \(canvasState.imageHeight) px")
-            Divider().frame(height: 14)
-            Text("\(Int(canvasState.zoomLevel * 100))%")
-                .accessibilityLabel("Zoom \(Int(canvasState.zoomLevel * 100)) percent")
-            Spacer()
-
-            Menu("Save") {
-                Button("Save ⌘S", action: exportSave)
-                Button("Save As… ⌘⇧S", action: exportSaveAs)
-            } primaryAction: {
-                exportSave()
-            }
-            .fixedSize()
-            .help("Save (⌘S)")
-
-            Button(action: exportToClipboard) {
-                Label("Copy image", systemImage: "doc.on.doc")
-            }
-            .buttonStyle(.borderedProminent)
-            .help("Copy image (⌘C)")
-        }
-        .monospacedDigit()
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(.bar)
-    }
-
-    private func handleKeyPress(_ keyPress: KeyPress) -> KeyPress.Result {
-        guard !isTextInputActive() else {
             return .ignored
         }
+    }
 
-        // Tool shortcuts
-        if keyPress.modifiers.isEmpty,
-           let tool = ToolType.allCases.first(where: { $0.shortcutKey == keyPress.characters.uppercased() }) {
-            toolManager.currentTool = tool
-            return .handled
-        }
-
-        if keyPress.modifiers.contains(.command) {
-            let characters = keyPress.characters.lowercased()
-
-            if characters == "c", !keyPress.modifiers.contains(.shift) {
-                exportToClipboard()
-                return .handled
+    private var header: some View {
+        HStack(spacing: 5) {
+            Text(canvasState.lastSavedURL?.lastPathComponent ?? "Screenshot")
+                .font(.headline).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 4)
+            headerButton(.undo).disabled(!canvasState.undoManager.canUndo)
+            headerButton(.redo).disabled(!canvasState.undoManager.canRedo)
+            Divider().frame(height: 17).padding(.horizontal, 4)
+            headerButton(.smartRedact, active: showsRedaction)
+                .popover(isPresented: $showsRedaction) { SmartRedactionView(canvasState: canvasState) }
+            headerButton(.frameSettings, active: canvasState.presentation.enabled || showsFrame)
+                .popover(isPresented: $showsFrame) { PresentationOptions(canvasState: canvasState) }
+            Divider().frame(height: 17).padding(.horizontal, 4)
+            Menu("Save") {
+                Button("Save    ⌘S") { perform(.save) }
+                Button("Save As…    ⇧⌘S") { perform(.saveAs) }
+            } primaryAction: { perform(.save) }
+            .fixedSize()
+            .help("Save (⌘S)")
+            Button { perform(.copy) } label: {
+                Label("Copy image", systemImage: "doc.on.doc")
+                    .fontWeight(.medium)
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .foregroundStyle(.white)
+                    .background(Color("AccentColor"), in: RoundedRectangle(cornerRadius: 9))
             }
+            .buttonStyle(.plain)
+            .help("Copy image (⌘C)")
+        }
+        .padding(.leading, 86)
+        .padding(.trailing, 14)
+        .frame(height: 44)
+    }
 
-            if characters == "s" {
-                if keyPress.modifiers.contains(.shift) {
-                    exportSaveAs()
-                } else {
-                    exportSave()
+    private func headerButton(_ command: EditorCommand, active: Bool = false) -> some View {
+        let info = command.info
+        return Button { perform(command) } label: {
+            Image(systemName: info.icon)
+                .font(.system(size: 14, weight: .medium))
+                .frame(width: 30, height: 29)
+        }
+        .buttonStyle(ToolButtonStyle(selected: active))
+        .accessibilityLabel(info.title)
+        .help(info.shortcut.isEmpty ? info.title : "\(info.title) (\(info.shortcut))")
+    }
+
+    private var footer: some View {
+        ZStack {
+            if toolManager.currentTool == .crop {
+                HStack(spacing: 10) {
+                    Button("Cancel") { select(.textSelect) }.help("Cancel crop (Esc)")
+                    Button("Apply crop") { perform(.applyCrop) }
+                        .buttonStyle(.borderedProminent)
+                        .help("Apply crop (Return)")
                 }
-                return .handled
-            }
-
-            if characters == "z" {
-                if keyPress.modifiers.contains(.shift) {
-                    canvasState.undoManager.redo(state: canvasState)
-                } else {
-                    canvasState.undoManager.undo(state: canvasState)
+            } else if toolManager.currentTool == .ocr {
+                HStack(spacing: 10) {
+                    if canvasState.isOCRProcessing {
+                        ProgressView().controlSize(.small)
+                        Text("Reading text…")
+                    } else if canvasState.recognizedTextRegionCount == 0 {
+                        Text("No text found").foregroundStyle(.secondary)
+                    } else {
+                        Button("Select all") { canvasState.selectRecognizedText?() }.help("Select all text (⌘A)")
+                        Button("Copy text") { canvasState.copyRecognizedText?() }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!canvasState.hasSelectedText)
+                            .help("Drag over text, then copy (⌘C)")
+                    }
+                    Button("Done") { select(.textSelect) }
                 }
-                return .handled
+            } else {
+                ToolbarView(canvasState: canvasState, toolManager: toolManager, select: select)
             }
-
-            if characters == "u" {
-                if keyPress.modifiers.contains(.shift) {
-                    canvasState.undoManager.redo(state: canvasState)
-                } else {
-                    canvasState.undoManager.undo(state: canvasState)
+        }
+        .frame(maxWidth: .infinity)
+        .overlay(alignment: .leading) {
+            let pad = Int(canvasState.presentation.padding) * 2
+            let crop = canvasState.activeCropPixelRect()
+            let width = crop.map { Int($0.width) } ?? canvasState.imageWidth
+            let height = crop.map { Int($0.height) } ?? canvasState.imageHeight
+            Text("\(width + pad) × \(height + pad)")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .help("Export dimensions in pixels")
+        }
+        .overlay(alignment: .trailing) {
+            Menu {
+                ForEach([EditorCommand.zoomFit, .zoomActual, .zoomIn, .zoomOut], id: \.self) { command in
+                    Button(command.info.title + "    " + command.info.shortcut) { perform(command) }
                 }
-                return .handled
+            } label: {
+                Text("\(max(1, Int((canvasState.zoomLevel * 100).rounded())))%")
+                    .font(.caption.monospacedDigit())
+            }
+            .fixedSize()
+            .menuStyle(.borderlessButton)
+            .accessibilityLabel("Zoom")
+            .accessibilityValue("\(max(1, Int((canvasState.zoomLevel * 100).rounded())))%")
+            .help("Change zoom. Hold Space to pan.")
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 64)
+    }
+
+    private func select(_ tool: ToolType) {
+        canvasState.commitPendingEdits()
+        if toolManager.currentTool == .crop, tool != .crop {
+            canvasState.annotations.removeAll { $0 is CropAnnotation }
+            canvasState.selectedAnnotationIDs = []
+            canvasState.selectedAnnotationID = nil
+        }
+        if tool != .textSelect {
+            canvasState.selectedAnnotationIDs = []
+            canvasState.selectedAnnotationID = nil
+        }
+        toolManager.currentTool = tool
+        canvasState.focusCanvas?()
+    }
+
+    private func closeCommands() {
+        canvasState.showCommands = false
+        canvasState.focusCanvas?()
+    }
+
+    private func perform(_ command: EditorCommand) {
+        if canvasState.showCommands { closeCommands() }
+        canvasState.commitPendingEdits()
+        switch command {
+        case .tool(let tool): select(tool)
+        case .smartRedact:
+            canvasState.controlsHidden = false
+            select(.textSelect)
+            showsRedaction = true
+        case .presentation: canvasState.togglePresentation()
+        case .frameSettings:
+            canvasState.controlsHidden = false
+            showsFrame = true
+        case .step: canvasState.toggleStep()
+        case .bringForward:
+            if let id = canvasState.selectedAnnotationID { canvasState.bringAnnotationToFront(id: id) }
+        case .applyCrop:
+            if canvasState.applyActiveCrop() { select(.textSelect) }
+        case .zoomIn, .zoomOut, .zoomFit, .zoomActual:
+            canvasState.changeZoom?(command)
+        case .duplicate: canvasState.duplicateSelection()
+        case .delete: canvasState.removeAnnotations(ids: Set(canvasState.selectedAnnotations().map(\.id)))
+        case .controls: canvasState.controlsHidden.toggle()
+        case .undo: canvasState.undoManager.undo(state: canvasState)
+        case .redo: canvasState.undoManager.redo(state: canvasState)
+        case .copy: EditorExporter.copyToClipboard(canvasState, screen: NSApp.keyWindow?.screen)
+        case .save: EditorExporter.save(canvasState, options: AnnotationEditorWindow.saveOptionsProvider?() ?? CaptureOptions())
+        case .saveAs: EditorExporter.saveAs(canvasState, jpegQuality: AnnotationEditorWindow.saveOptionsProvider?().jpegQuality ?? 0.9)
+        }
+    }
+}
+
+private struct SelectionInspector: View {
+    let canvasState: CanvasState
+    let toolManager: ToolManager
+    @State private var hoverPosition: CGPoint?
+    @State private var panelSize = CGSize(width: 380, height: 42)
+
+    var body: some View {
+        GeometryReader { proxy in
+            let items = canvasState.selectedAnnotations()
+            if !items.isEmpty && !items.contains(where: { $0 is CropAnnotation }) {
+                let anchor = position(for: items, in: proxy.size)
+                ToolOptionsView(canvasState: canvasState, toolManager: toolManager)
+                    .fixedSize()
+                    .editorPanel()
+                    .background {
+                        GeometryReader { panel in
+                            Color.clear.onChange(of: panel.size, initial: true) { _, size in panelSize = size }
+                        }
+                    }
+                    // Keep the controls under the pointer when a size change
+                    // moves the frame they normally follow.
+                    .onHover { hoverPosition = $0 ? anchor : nil }
+                    .onChange(of: proxy.size) { hoverPosition = nil }
+                    .onChange(of: canvasState.selectedAnnotationID) { hoverPosition = nil }
+                    .position(hoverPosition ?? anchor)
             }
         }
-
-        return .ignored
     }
 
-    private func isTextInputActive() -> Bool {
-        guard let keyWindow = NSApp.keyWindow,
-              let firstResponder = keyWindow.firstResponder else {
-            return false
+    private func position(for marks: [any Annotation], in size: CGSize) -> CGPoint {
+        func screenFrame(_ mark: any Annotation) -> CGRect {
+            let frame = CanvasAlignment.frame(of: mark)
+            let zoom = canvasState.zoomLevel
+            return CGRect(x: canvasState.panOffset.x + zoom * frame.minX,
+                          y: size.height - canvasState.panOffset.y - zoom * frame.maxY,
+                          width: frame.width * zoom, height: frame.height * zoom)
         }
-
-        if firstResponder is NSTextView {
-            return true
+        let rect = marks.reduce(CGRect.null) { $0.union(screenFrame($1)) }
+        let w = panelSize.width, h = panelSize.height
+        let x = max(6, min(size.width - w - 6, rect.midX - w / 2))
+        let y = max(6, min(size.height - h - 6, rect.midY - h / 2))
+        let origins = [
+            CGPoint(x: x, y: rect.minY - h - 24),
+            CGPoint(x: rect.minX - w - 24, y: y), CGPoint(x: rect.maxX + 24, y: y),
+            CGPoint(x: x, y: rect.maxY + 24)
+        ]
+        let bounds = CGRect(origin: .zero, size: size).insetBy(dx: 5, dy: 5)
+        let candidates = origins.map { CGRect(origin: $0, size: panelSize) }.filter { bounds.contains($0) }
+        let clear = candidates.first { panel in
+            !canvasState.annotations.contains { $0.isVisible && screenFrame($0).intersects(panel) }
         }
-
-        if let view = firstResponder as? NSView {
-            return view is NSTextField || view is NSSearchField
-        }
-
-        return false
+        let best = clear ?? candidates.first ?? CGRect(x: x, y: 6, width: w, height: h)
+        return CGPoint(x: best.midX, y: best.midY)
     }
-
-    private func exportToClipboard() {
-        EditorExporter.copyToClipboard(canvasState, screen: NSApp.keyWindow?.screen)
-    }
-
-    private func exportSave() {
-        EditorExporter.save(canvasState, options: saveOptions())
-    }
-
-    private func exportSaveAs() {
-        EditorExporter.saveAs(canvasState, jpegQuality: saveOptions().jpegQuality)
-    }
-
-    /// The user's current save settings, read at export time so changes made
-    /// while the editor is open apply.
-    private func saveOptions() -> CaptureOptions {
-        AnnotationEditorWindow.saveOptionsProvider?() ?? CaptureOptions()
-    }
-
 }

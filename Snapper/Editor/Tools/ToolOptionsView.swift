@@ -4,168 +4,87 @@ import SwiftUI
 struct ToolOptionsView: View {
     @Bindable var canvasState: CanvasState
     @Bindable var toolManager: ToolManager
-    private let textSizeRange: ClosedRange<CGFloat> = 8...240
-
-    private enum AnnotationSelectionMode {
-        case none
-        case single(annotation: any Annotation)
-        case multipleSameType(primary: any Annotation, count: Int)
-        case multipleMixed(count: Int)
-    }
 
     var body: some View {
-        HStack(spacing: 10) {
-            switch primaryGroup {
-            case .mouse:
-                switch selectionMode {
-                case .none:
-                    Label(
-                        "Select or drag to move. Double-click text to edit.",
-                        systemImage: "cursorarrow"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                case .single(let annotation):
+        if toolManager.currentTool == .textSelect {
+            HStack(spacing: 8) {
+                let items = selectedAnnotations
+                if items.count > 1 && editableSelectedAnnotations.isEmpty {
+                    Text("\(items.count) selected").font(.caption).foregroundStyle(.secondary)
+                }
+                if let annotation = editableSelectedAnnotations.first {
                     selectedAnnotationEditor(annotation)
-
-                case .multipleSameType(let primary, let count):
-                    Label("\(count) \(annotationTypeLabel(for: primary)) selected", systemImage: "square.on.square")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    selectedAnnotationEditor(primary)
-
-                case .multipleMixed(let count):
-                    Label(
-                        "\(count) items selected. Move works for all; property editing works when all selected items share one type.",
-                        systemImage: "square.on.square"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 }
-
-            case .ocr:
-                Label("Drag over text, then press ⌘C to copy.", systemImage: "text.viewfinder")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-            case .hand:
-                Label("Drag to pan around the image.", systemImage: "hand.draw")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-            case .text:
-                colorControls(textColorBinding)
-                fontPicker(textFontNameBinding)
-                sliderWithNumericInput(
-                    label: "Size:",
-                    value: textFontSizeBinding,
-                    in: textSizeRange
-                )
-
-            case .draw:
-                iconToolPicker(group: .draw)
-                colorControls
-                strokeWidthControls
-
-            case .shapes:
-                iconToolPicker(group: .shapes)
-                colorControls
-                if showsStrokeWidth {
-                    strokeWidthControls
+                Divider().frame(height: 17)
+                Button {
+                    canvasState.removeAnnotations(ids: Set(items.map(\.id)))
+                } label: {
+                    Image(systemName: "trash").frame(width: 26, height: 26)
                 }
-
-                switch toolManager.currentTool {
-                case .arrow:
-                    Picker("Style", selection: $toolManager.arrowStyle) {
-                        ForEach(ArrowStyle.allCases, id: \.self) { style in
-                            Text(style.displayName).tag(style)
-                        }
-                    }
-                    .frame(width: 120)
-
-                case .rectangle:
-                    rectangleFillOptions
-
-                    HStack(spacing: 4) {
-                        Text("Radius:")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Slider(value: $toolManager.cornerRadius, in: 0...30)
-                            .frame(width: 62)
-                    }
-
-                case .ellipse:
-                    ellipseFillOptions
-
-                case .line:
-                    Toggle("Dashed", isOn: $toolManager.isDashed)
-
-                case .counter:
-                    Picker("Style", selection: $toolManager.counterStyle) {
-                        ForEach(CounterStyle.allCases, id: \.self) { style in
-                            Text(style.displayName).tag(style)
-                        }
-                    }
-                    .frame(width: 120)
-
-                default:
-                    EmptyView()
-                }
-
-            case .blur:
-                iconToolPicker(group: .blur)
-
-                switch toolManager.currentTool {
-                case .blur:
-                    HStack(spacing: 4) {
-                        Text("Intensity:")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Slider(value: $toolManager.blurIntensity, in: 1...50)
-                            .frame(width: 100)
-                    }
-
-                case .spotlight:
-                    Slider(value: $toolManager.spotlightDimOpacity, in: 0.1...0.9) {
-                        Text("Dim background")
-                    }
-                    .frame(width: 220)
-
-                case .pixelate:
-                    HStack(spacing: 4) {
-                        Text("Block size:")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Slider(value: $toolManager.pixelateBlockSize, in: 4...40)
-                            .frame(width: 100)
-                    }
-
-                default:
-                    EmptyView()
-                }
-
-            case .crop:
-                Label("Resize/move the crop box directly, then apply.", systemImage: "crop")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Button("Apply Crop") {
-                    if canvasState.applyActiveCrop() {
-                        toolManager.currentTool = .textSelect
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.return, modifiers: [])
+                .buttonStyle(ToolButtonStyle(selected: false))
+                .accessibilityLabel("Delete selection")
+                .help("Delete selection (⌫)")
             }
-
-            Spacer()
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(toolManager.currentTool.displayName).font(.headline)
+                toolDefaults
+            }
+            .fixedSize()
+            .padding(16)
         }
-        .padding(.horizontal, 12)
     }
 
-    private var primaryGroup: PrimaryToolGroup {
-        toolManager.currentTool.primaryGroup
+    @ViewBuilder private var toolDefaults: some View {
+        switch toolManager.currentTool {
+        case .text:
+            colorControls
+            fontPicker($toolManager.fontName)
+            InspectorSize(label: "Font size", value: $toolManager.fontSize, range: TextAnnotation.sizeRange, canvas: canvasState)
+
+        case .pencil, .highlighter, .arrow, .rectangle, .ellipse, .line, .counter:
+            colorControls
+            if toolManager.currentTool == .highlighter {
+                InspectorSize(label: "Stroke width", value: $toolManager.highlighterWidth, range: 1...100, canvas: canvasState)
+            } else if toolManager.currentTool != .counter {
+                strokeWidthControls
+            }
+            switch toolManager.currentTool {
+            case .arrow:
+                Picker("Style", selection: $toolManager.arrowStyle) {
+                    ForEach(ArrowStyle.allCases, id: \.self) { style in
+                        Text(style.displayName).tag(style)
+                    }
+                }
+            case .rectangle:
+                rectangleFillOptions
+                Slider(value: $toolManager.cornerRadius, in: 0...30) { Text("Radius") }
+                    .frame(width: 190)
+            case .ellipse:
+                ellipseFillOptions
+            case .line:
+                Toggle("Dashed", isOn: $toolManager.isDashed)
+            case .counter:
+                Picker("Badge", selection: $toolManager.counterStyle) {
+                    ForEach(CounterStyle.allCases, id: \.self) { style in
+                        Text(style.displayName).tag(style)
+                    }
+                }
+            default:
+                EmptyView()
+            }
+
+        case .blur:
+            Slider(value: $toolManager.blurIntensity, in: 1...50) { Text("Intensity") }.frame(width: 190)
+        case .spotlight:
+            Slider(value: $toolManager.spotlightDimOpacity, in: 0.1...0.9) { Text("Dim background") }.frame(width: 220)
+        case .pixelate:
+            Slider(value: $toolManager.pixelateBlockSize, in: 4...40) { Text("Block size") }.frame(width: 190)
+        case .textSelect, .cover, .hand, .ocr, .crop:
+            EmptyView()
+        }
     }
 
     private var selectedAnnotation: (any Annotation)? {
@@ -181,52 +100,16 @@ struct ToolOptionsView: View {
     }
 
     private var editableSelectedAnnotations: [any Annotation] {
-        guard let selectedAnnotation else { return [] }
+        guard toolManager.currentTool == .textSelect, let selectedAnnotation else { return [] }
         let annotations = selectedAnnotations
         guard !annotations.isEmpty else { return [] }
 
-        let selectedType = ObjectIdentifier(type(of: selectedAnnotation))
-        guard annotations.allSatisfy({ ObjectIdentifier(type(of: $0)) == selectedType }) else {
+        let selectedType = selectedAnnotation.type
+        guard annotations.allSatisfy({ $0.type == selectedType }) else {
             return []
         }
 
         return [selectedAnnotation] + annotations.filter { $0.id != selectedAnnotation.id }
-    }
-
-    private var selectionMode: AnnotationSelectionMode {
-        let annotations = selectedAnnotations
-        guard let selectedAnnotation else { return .none }
-
-        if annotations.count <= 1 {
-            return .single(annotation: selectedAnnotation)
-        }
-
-        let selectedType = ObjectIdentifier(type(of: selectedAnnotation))
-        let isSameTypeSelection = annotations.allSatisfy {
-            ObjectIdentifier(type(of: $0)) == selectedType
-        }
-
-        if isSameTypeSelection {
-            return .multipleSameType(primary: selectedAnnotation, count: annotations.count)
-        }
-
-        return .multipleMixed(count: annotations.count)
-    }
-
-    private func annotationTypeLabel(for annotation: any Annotation) -> String {
-        if annotation is TextAnnotation { return "text item(s)" }
-        if annotation is ArrowAnnotation { return "arrow(s)" }
-        if annotation is RectangleAnnotation { return "rectangle(s)" }
-        if annotation is EllipseAnnotation { return "ellipse(s)" }
-        if annotation is LineAnnotation { return "line(s)" }
-        if annotation is PencilAnnotation { return "pencil stroke(s)" }
-        if annotation is HighlighterAnnotation { return "highlight(s)" }
-        if annotation is CounterAnnotation { return "counter(s)" }
-        if annotation is BlurAnnotation { return "blur area(s)" }
-        if annotation is PixelateAnnotation { return "pixelate area(s)" }
-        if annotation is SpotlightAnnotation { return "spotlight area(s)" }
-        if annotation is CropAnnotation { return "crop area(s)" }
-        return "item(s)"
     }
 
     @ViewBuilder
@@ -235,6 +118,8 @@ struct ToolOptionsView: View {
             selectedTextEditor(text)
         } else if let arrow = annotation as? ArrowAnnotation {
             selectedArrowEditor(arrow)
+        } else if annotation.type == .cover {
+            Label("Solid cover", systemImage: "lock.fill").font(.callout)
         } else if let rectangle = annotation as? RectangleAnnotation {
             selectedRectangleEditor(rectangle)
         } else if let ellipse = annotation as? EllipseAnnotation {
@@ -243,8 +128,6 @@ struct ToolOptionsView: View {
             selectedLineEditor(line)
         } else if let pencil = annotation as? PencilAnnotation {
             selectedStrokeEditor(
-                title: "Pencil",
-                iconName: "pencil",
                 fallbackColor: pencil.color,
                 fallbackWidth: pencil.strokeWidth,
                 colorGet: { ($0 as? PencilAnnotation)?.color },
@@ -261,8 +144,6 @@ struct ToolOptionsView: View {
             )
         } else if let highlighter = annotation as? HighlighterAnnotation {
             selectedStrokeEditor(
-                title: "Highlighter",
-                iconName: "highlighter",
                 fallbackColor: highlighter.color,
                 fallbackWidth: highlighter.strokeWidth,
                 colorGet: { ($0 as? HighlighterAnnotation)?.color },
@@ -286,77 +167,52 @@ struct ToolOptionsView: View {
             selectedPixelateEditor(pixelate)
         } else if let spotlight = annotation as? SpotlightAnnotation {
             selectedSpotlightEditor(spotlight)
-        } else if let crop = annotation as? CropAnnotation {
-            selectedCropEditor(crop)
-        } else {
-            Label("Selected object is editable by drag handles.", systemImage: "cursorarrow")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
     }
 
     @ViewBuilder
     private func selectedTextEditor(_ text: TextAnnotation) -> some View {
-        Label("Text", systemImage: "textformat")
-            .font(.caption)
-            .foregroundStyle(.secondary)
+        let size = textBinding(text, \.fontSize)
+        colorControls(textBinding(text, \.color))
+        Divider().frame(height: 17)
+        fontPicker(textBinding(text, \.fontName))
+        InspectorSize(label: "Font size", value: size, range: TextAnnotation.sizeRange, canvas: canvasState)
+        HStack(spacing: 1) {
+            textOption("Bold", "bold", textBinding(text, \.isBold))
+            textOption("Italic", "italic", textBinding(text, \.isItalic))
+            textOption("Text background", "character.square.fill", textBinding(text, \.hasBackground))
+        }
+    }
 
-        TextField(
-            "Text",
-            text: selectedBinding(
-                fallback: text.text,
-                get: { ($0 as? TextAnnotation)?.text },
-                set: { annotation, value in
-                    guard let text = annotation as? TextAnnotation else { return nil }
-                    return makeTextAnnotation(from: text, text: value)
-                }
-            )
-        )
-        .frame(width: 180)
-
-        colorControls(
-            selectedBinding(
-                fallback: text.color,
-                get: { ($0 as? TextAnnotation)?.color },
-                set: { annotation, value in
-                    guard let text = annotation as? TextAnnotation else { return nil }
-                    return makeTextAnnotation(from: text, color: value)
-                }
-            )
-        )
-
-        fontPicker(
-            selectedBinding(
-                fallback: text.fontName,
-                get: { ($0 as? TextAnnotation)?.fontName },
-                set: { annotation, value in
-                    guard let text = annotation as? TextAnnotation else { return nil }
-                    return makeTextAnnotation(from: text, fontName: value)
-                }
-            )
-        )
-
-        let sizeBinding = selectedBinding(
-            fallback: text.fontSize,
-            get: { ($0 as? TextAnnotation)?.fontSize },
+    private func textBinding<Value>(_ text: TextAnnotation, _ key: ReferenceWritableKeyPath<TextAnnotation, Value>,
+                                    line: UInt = #line) -> Binding<Value> {
+        selectedBinding(
+            fallback: text[keyPath: key],
+            get: { ($0 as? TextAnnotation)?[keyPath: key] },
             set: { annotation, value in
-                guard let text = annotation as? TextAnnotation else { return nil }
-                return makeTextAnnotation(from: text, fontSize: value)
-            }
+                guard let updated = (annotation as? TextAnnotation)?.copyText() else { return nil }
+                updated[keyPath: key] = value
+                return updated
+            },
+            undoSourceLine: line
         )
-        sliderWithNumericInput(
-            label: "Size:",
-            value: sizeBinding,
-            in: textSizeRange
-        )
+    }
+
+    private func textOption(_ label: String, _ symbol: String, _ active: Binding<Bool>) -> some View {
+        Button {
+            canvasState.commitPendingEdits()
+            active.wrappedValue.toggle()
+        } label: {
+            Image(systemName: symbol).font(.system(size: 14, weight: .medium))
+                .frame(width: 27, height: 27)
+        }
+        .buttonStyle(ToolButtonStyle(selected: active.wrappedValue))
+        .accessibilityLabel(label)
+        .help(label)
     }
 
     @ViewBuilder
     private func selectedArrowEditor(_ arrow: ArrowAnnotation) -> some View {
-        Label("Arrow", systemImage: "arrow.up.right")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-
         colorControls(
             selectedBinding(
                 fallback: arrow.color,
@@ -369,7 +225,8 @@ struct ToolOptionsView: View {
                         end: arrow.end,
                         color: value,
                         strokeWidth: arrow.strokeWidth,
-                        style: arrow.style
+                        style: arrow.style,
+                        stepNumber: arrow.stepNumber
                     )
                 }
             )
@@ -387,7 +244,8 @@ struct ToolOptionsView: View {
                         end: arrow.end,
                         color: arrow.color,
                         strokeWidth: value,
-                        style: arrow.style
+                        style: arrow.style,
+                        stepNumber: arrow.stepNumber
                     )
                 }
             )
@@ -406,7 +264,8 @@ struct ToolOptionsView: View {
                         end: arrow.end,
                         color: arrow.color,
                         strokeWidth: arrow.strokeWidth,
-                        style: value
+                        style: value,
+                        stepNumber: arrow.stepNumber
                     )
                 }
             )
@@ -415,15 +274,21 @@ struct ToolOptionsView: View {
                 Text(style.displayName).tag(style)
             }
         }
-        .frame(width: 120)
+        .labelsHidden()
+        .frame(width: 92)
+
+        if selectedAnnotations.count == 1 {
+            Button { canvasState.toggleStep() } label: {
+                Label("Step", systemImage: "1.circle")
+                    .padding(.horizontal, 7).frame(height: 28)
+            }
+            .buttonStyle(ToolButtonStyle(selected: arrow.stepNumber != nil))
+            .help(arrow.stepNumber == nil ? "Turn arrow into a numbered step" : "Remove number")
+        }
     }
 
     @ViewBuilder
     private func selectedRectangleEditor(_ rectangle: RectangleAnnotation) -> some View {
-        Label("Rectangle", systemImage: "rectangle")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-
         colorControls(
             selectedBinding(
                 fallback: rectangle.strokeColor,
@@ -535,10 +400,6 @@ struct ToolOptionsView: View {
 
     @ViewBuilder
     private func selectedEllipseEditor(_ ellipse: EllipseAnnotation) -> some View {
-        Label("Ellipse", systemImage: "circle")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-
         colorControls(
             selectedBinding(
                 fallback: ellipse.strokeColor,
@@ -620,10 +481,6 @@ struct ToolOptionsView: View {
 
     @ViewBuilder
     private func selectedLineEditor(_ line: LineAnnotation) -> some View {
-        Label("Line", systemImage: "line.diagonal")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-
         colorControls(
             selectedBinding(
                 fallback: line.color,
@@ -682,18 +539,12 @@ struct ToolOptionsView: View {
 
     @ViewBuilder
     private func selectedStrokeEditor(
-        title: String,
-        iconName: String,
         fallbackColor: NSColor,
         fallbackWidth: CGFloat,
         colorGet: @escaping ((any Annotation) -> NSColor?),
         widthGet: @escaping ((any Annotation) -> CGFloat?),
         update: @escaping ((any Annotation, NSColor, CGFloat) -> (any Annotation)?)
     ) -> some View {
-        Label(title, systemImage: iconName)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-
         let colorBinding = selectedBinding(
             fallback: fallbackColor,
             get: colorGet,
@@ -716,10 +567,6 @@ struct ToolOptionsView: View {
 
     @ViewBuilder
     private func selectedCounterEditor(_ counter: CounterAnnotation) -> some View {
-        Label("Counter", systemImage: "number")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-
         colorControls(
             selectedBinding(
                 fallback: counter.color,
@@ -847,22 +694,10 @@ struct ToolOptionsView: View {
         }
     }
 
-    @ViewBuilder
-    private func selectedCropEditor(_ crop: CropAnnotation) -> some View {
-        Label("Crop", systemImage: "crop")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-
-        Text("Size: \(Int(crop.rect.width)) × \(Int(crop.rect.height))")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-    }
-
     private func selectedBinding<Value>(
         fallback: @autoclosure @escaping () -> Value,
         get: @escaping ((any Annotation) -> Value?),
         set: @escaping ((any Annotation, Value) -> (any Annotation)?),
-        onSet: ((Value) -> Void)? = nil,
         undoSourceLine: UInt = #line
     ) -> Binding<Value> {
         // Each binding call site edits one property; its line identifies it so
@@ -877,7 +712,6 @@ struct ToolOptionsView: View {
                 return get(selectedAnnotation) ?? fallback()
             },
             set: { newValue in
-                onSet?(newValue)
                 applyToEditableSelectedAnnotations(undoKey: undoKey) { annotation in
                     set(annotation, newValue)
                 }
@@ -905,6 +739,7 @@ struct ToolOptionsView: View {
         guard !updatedAnnotations.isEmpty else { return }
         // One undo entry for the whole selection, coalesced across the gesture.
         canvasState.replaceAnnotations(updatedAnnotations, coalescingKey: undoKey)
+        if let updated = updatedAnnotations.first { toolManager.rememberStyle(of: updated) }
 
         let selectionIDs = Set(annotations.map { $0.id })
         canvasState.selectedAnnotationIDs = selectionIDs
@@ -915,78 +750,14 @@ struct ToolOptionsView: View {
         }
     }
 
-    private func makeTextAnnotation(
-        from source: TextAnnotation,
-        text: String? = nil,
-        fontName: String? = nil,
-        fontSize: CGFloat? = nil,
-        color: NSColor? = nil
-    ) -> TextAnnotation {
-        let updated = TextAnnotation(
-            id: source.id,
-            position: source.position,
-            text: text ?? source.text,
-            fontName: fontName ?? source.fontName,
-            fontSize: fontSize ?? source.fontSize,
-            color: color ?? source.color,
-            rotationDegrees: source.rotationDegrees
-        )
-        updated.isBold = source.isBold
-        updated.isItalic = source.isItalic
-        updated.hasBackground = source.hasBackground
-        return updated
-    }
-
     private var colorControls: some View {
         colorControls($toolManager.strokeColor)
-    }
-
-    private var textColorBinding: Binding<NSColor> {
-        selectedBinding(
-            fallback: toolManager.strokeColor,
-            get: { ($0 as? TextAnnotation)?.color },
-            set: { annotation, value in
-                guard let text = annotation as? TextAnnotation else { return nil }
-                return makeTextAnnotation(from: text, color: value)
-            },
-            onSet: { newValue in
-                toolManager.strokeColor = newValue
-            }
-        )
-    }
-
-    private var textFontNameBinding: Binding<String> {
-        selectedBinding(
-            fallback: toolManager.fontName,
-            get: { ($0 as? TextAnnotation)?.fontName },
-            set: { annotation, value in
-                guard let text = annotation as? TextAnnotation else { return nil }
-                return makeTextAnnotation(from: text, fontName: value)
-            },
-            onSet: { newValue in
-                toolManager.fontName = newValue
-            }
-        )
-    }
-
-    private var textFontSizeBinding: Binding<CGFloat> {
-        selectedBinding(
-            fallback: toolManager.fontSize,
-            get: { ($0 as? TextAnnotation)?.fontSize },
-            set: { annotation, value in
-                guard let text = annotation as? TextAnnotation else { return nil }
-                return makeTextAnnotation(from: text, fontSize: value)
-            },
-            onSet: { newValue in
-                toolManager.fontSize = newValue
-            }
-        )
     }
 
     private func colorControls(_ colorBinding: Binding<NSColor>, label: String = "Color") -> some View {
         InlineColorPickerButton(selectedColor: colorBinding)
             .accessibilityLabel(label)
-            .help(label)
+            .help("Choose color")
     }
 
     private var strokeWidthControls: some View {
@@ -994,91 +765,44 @@ struct ToolOptionsView: View {
     }
 
     private func strokeWidthControls(_ widthBinding: Binding<CGFloat>) -> some View {
-        sliderWithNumericInput(label: "Width:", value: widthBinding, in: 1...20)
+        InspectorSize(label: "Stroke width", value: widthBinding,
+                      range: selectedAnnotation is HighlighterAnnotation ? 1...100 : 1...20, canvas: canvasState)
     }
 
     private func fontPicker(_ selection: Binding<String>) -> some View {
         let fonts = fontOptions(including: selection.wrappedValue)
-        return Picker("Font", selection: selection) {
-            ForEach(fonts, id: \.self) { fontName in
-                Text(fontName).tag(fontName)
+        return Menu {
+            Picker("Font", selection: selection) {
+                ForEach(fonts, id: \.self) { fontName in
+                    Text(fontName).tag(fontName)
+                }
+            }.pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 4) {
+                Text(selection.wrappedValue).lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
             }
+            .frame(width: 110, height: 27)
+            .contentShape(Rectangle())
         }
-        .pickerStyle(.menu)
-        .frame(width: 170)
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Font family")
     }
 
+    private static let families = NSFontManager.shared.availableFontFamilies
+        .filter { !$0.isEmpty }
+        .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+
     private func fontOptions(including currentSelection: String) -> [String] {
-        var fonts = NSFontManager.shared.availableFontFamilies
-            .filter { !$0.isEmpty }
-            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        var fonts = Self.families
         if !currentSelection.isEmpty && !fonts.contains(currentSelection) {
             fonts.insert(currentSelection, at: 0)
         }
         return fonts
-    }
-
-    private func sliderWithNumericInput(
-        label: String,
-        value: Binding<CGFloat>,
-        in range: ClosedRange<CGFloat>
-    ) -> some View {
-        HStack(spacing: 4) {
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Slider(value: value, in: range, step: 1)
-                .frame(width: 76)
-                .accessibilityLabel(label)
-            TextField(
-                "",
-                value: numericInputBinding(for: value, in: range),
-                format: .number.precision(.fractionLength(0))
-            )
-            .textFieldStyle(.roundedBorder)
-            .multilineTextAlignment(.trailing)
-            .frame(width: 40)
-            .accessibilityLabel(label)
-        }
-    }
-
-    private func numericInputBinding(
-        for value: Binding<CGFloat>,
-        in range: ClosedRange<CGFloat>
-    ) -> Binding<Double> {
-        Binding<Double>(
-            get: { Double(value.wrappedValue) },
-            set: { newValue in
-                let clamped = min(max(CGFloat(newValue), range.lowerBound), range.upperBound)
-                value.wrappedValue = clamped
-            }
-        )
-    }
-
-    private func iconToolPicker(group: PrimaryToolGroup) -> some View {
-        HStack(spacing: 3) {
-            ForEach(ToolType.tools(for: group), id: \.self) { tool in
-                Button {
-                    toolManager.currentTool = tool
-                } label: {
-                    Image(systemName: tool.iconName)
-                        .font(.system(size: 14, weight: .medium))
-                        .frame(width: 32, height: 30)
-                }
-                .buttonStyle(ToolButtonStyle(selected: toolManager.currentTool == tool))
-                .accessibilityLabel(tool.displayName)
-                .help("\(tool.displayName) (\(tool.shortcutKey))")
-            }
-        }
-    }
-
-    private var showsStrokeWidth: Bool {
-        switch toolManager.currentTool {
-        case .arrow, .rectangle, .ellipse, .line, .pencil, .highlighter:
-            return true
-        default:
-            return false
-        }
     }
 
     private var rectangleFillOptions: some View {
@@ -1131,29 +855,42 @@ private struct InlineColorPickerButton: View {
         Button {
             isPickerPresented.toggle()
         } label: {
-            HStack(spacing: 6) {
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
+            HStack(spacing: 4) {
+                Circle()
                     .fill(Color(nsColor: selectedColor))
                     .overlay {
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        Circle()
                             .strokeBorder(Color.black.opacity(0.25), lineWidth: 1)
                     }
-                    .frame(width: 26, height: 16)
+                    .frame(width: 17, height: 17)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color.primary.opacity(0.08))
-            )
+            .padding(.horizontal, 5)
+            .padding(.vertical, 5)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ToolButtonStyle(selected: isPickerPresented))
         .popover(isPresented: $isPickerPresented, arrowEdge: .bottom) {
-            InlineHSBColorPicker(selectedColor: $selectedColor)
-                .padding(12)
+            VStack(spacing: 10) {
+                HStack(spacing: 4) {
+                    ForEach([NSColor.white, .black, .systemRed, .systemOrange, .systemYellow,
+                             .systemGreen, .systemBlue, .systemPurple], id: \.self) { color in
+                        Button {
+                            selectedColor = color
+                            isPickerPresented = false
+                        } label: {
+                            Circle().fill(Color(nsColor: color))
+                                .overlay(Circle().strokeBorder(.primary.opacity(0.2)))
+                                .frame(width: 18, height: 18)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(color.accessibilityName)
+                    }
+                }
+                InlineHSBColorPicker(selectedColor: $selectedColor)
+            }
+            .padding(12)
         }
     }
 }
@@ -1164,7 +901,14 @@ private struct InlineHSBColorPicker: View {
     @State private var saturation: CGFloat = 1
     @State private var brightness: CGFloat = 1
     @State private var opacity: CGFloat = 1
-    @State private var isSynchronizing = false
+    init(selectedColor: Binding<NSColor>) {
+        _selectedColor = selectedColor
+        let rgb = selectedColor.wrappedValue.usingColorSpace(.deviceRGB) ?? .black
+        _hue = State(initialValue: rgb.hueComponent)
+        _saturation = State(initialValue: rgb.saturationComponent)
+        _brightness = State(initialValue: rgb.brightnessComponent)
+        _opacity = State(initialValue: rgb.alphaComponent)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -1195,9 +939,6 @@ private struct InlineHSBColorPicker: View {
                     .frame(width: 36, alignment: .trailing)
             }
         }
-        .onAppear {
-            syncFromSelectedColor()
-        }
         .onChange(of: hue) { _, _ in
             applyColor()
         }
@@ -1212,26 +953,7 @@ private struct InlineHSBColorPicker: View {
         }
     }
 
-    private func syncFromSelectedColor() {
-        guard !isSynchronizing else { return }
-        isSynchronizing = true
-
-        let rgb = selectedColor.usingColorSpace(.deviceRGB) ?? selectedColor
-        var h: CGFloat = 0
-        var s: CGFloat = 0
-        var b: CGFloat = 0
-        var a: CGFloat = 1
-        rgb.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
-        hue = h
-        saturation = s
-        brightness = b
-        opacity = a
-
-        isSynchronizing = false
-    }
-
     private func applyColor() {
-        guard !isSynchronizing else { return }
         selectedColor = NSColor(
             calibratedHue: clamp01(hue),
             saturation: clamp01(saturation),

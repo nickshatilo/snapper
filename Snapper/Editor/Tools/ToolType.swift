@@ -12,6 +12,7 @@ enum ToolType: String, CaseIterable, Codable {
     case highlighter
     case text
     case blur
+    case cover
     case pixelate
     case spotlight
     case counter
@@ -30,6 +31,7 @@ enum ToolType: String, CaseIterable, Codable {
         case .highlighter: return "H"
         case .text: return "T"
         case .blur: return "B"
+        case .cover: return "D"
         case .pixelate: return "X"
         case .spotlight: return "S"
         case .counter: return "N"
@@ -50,16 +52,17 @@ enum ToolType: String, CaseIterable, Codable {
         case .highlighter: return "highlighter"
         case .text: return "textformat"
         case .blur: return "drop.halffull"
+        case .cover: return "rectangle.inset.filled"
         case .pixelate: return "squareshape.split.3x3"
         case .spotlight: return "flashlight.on.fill"
-        case .counter: return "number"
+        case .counter: return "1.circle"
         case .crop: return "crop"
         }
     }
 
     var displayName: String {
         switch self {
-        case .textSelect: return "Mouse"
+        case .textSelect: return "Select"
         case .ocr: return "OCR"
         case .hand: return "Hand"
         case .arrow: return "Arrow"
@@ -70,112 +73,11 @@ enum ToolType: String, CaseIterable, Codable {
         case .highlighter: return "Highlighter"
         case .text: return "Text"
         case .blur: return "Blur"
+        case .cover: return "Solid cover"
         case .pixelate: return "Pixelate"
         case .spotlight: return "Spotlight"
-        case .counter: return "Counter"
+        case .counter: return "Numbered step"
         case .crop: return "Crop"
-        }
-    }
-}
-
-enum PrimaryToolGroup: CaseIterable {
-    case mouse
-    case ocr
-    case hand
-    case text
-    case draw
-    case shapes
-    case blur
-    case crop
-
-    var displayName: String {
-        switch self {
-        case .mouse: return "Mouse"
-        case .ocr: return "OCR"
-        case .hand: return "Hand"
-        case .text: return "Text"
-        case .draw: return "Draw"
-        case .shapes: return "Shapes"
-        case .blur: return "Effects"
-        case .crop: return "Crop"
-        }
-    }
-
-    var iconName: String {
-        switch self {
-        case .mouse: return "cursorarrow"
-        case .ocr: return "text.viewfinder"
-        case .hand: return "hand.draw"
-        case .text: return "textformat"
-        case .draw: return "pencil.tip"
-        case .shapes: return "square.on.circle"
-        case .blur: return "drop.halffull"
-        case .crop: return "crop"
-        }
-    }
-}
-
-extension ToolType {
-    var primaryGroup: PrimaryToolGroup {
-        switch self {
-        case .textSelect:
-            return .mouse
-        case .ocr:
-            return .ocr
-        case .hand:
-            return .hand
-        case .text:
-            return .text
-        case .pencil, .highlighter:
-            return .draw
-        case .arrow, .rectangle, .ellipse, .line, .counter:
-            return .shapes
-        case .blur, .pixelate, .spotlight:
-            return .blur
-        case .crop:
-            return .crop
-        }
-    }
-
-    static func defaultTool(for group: PrimaryToolGroup) -> ToolType {
-        switch group {
-        case .mouse:
-            return .textSelect
-        case .ocr:
-            return .ocr
-        case .hand:
-            return .hand
-        case .text:
-            return .text
-        case .draw:
-            return .pencil
-        case .shapes:
-            return .arrow
-        case .blur:
-            return .blur
-        case .crop:
-            return .crop
-        }
-    }
-
-    static func tools(for group: PrimaryToolGroup) -> [ToolType] {
-        switch group {
-        case .mouse:
-            return [.textSelect]
-        case .ocr:
-            return [.ocr]
-        case .hand:
-            return [.hand]
-        case .text:
-            return [.text]
-        case .draw:
-            return [.pencil, .highlighter]
-        case .shapes:
-            return [.arrow, .rectangle, .ellipse, .line, .counter]
-        case .blur:
-            return [.blur, .pixelate, .spotlight]
-        case .crop:
-            return [.crop]
         }
     }
 }

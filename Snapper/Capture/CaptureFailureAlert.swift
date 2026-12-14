@@ -29,6 +29,16 @@ enum CaptureFailureAlert {
     }
 
     @MainActor
+    static func presentPartialScrollCapture(_ reason: String) {
+        guard !isPresenting else { return }
+        let alert = NSAlert()
+        alert.messageText = "Scroll capture stopped early"
+        alert.informativeText = reason + " Snapper kept the portion it could verify."
+        alert.addButton(withTitle: "OK")
+        _ = runModal(alert)
+    }
+
+    @MainActor
     static func presentSaveFailure(directory: URL) {
         let now = Date()
         guard !isPresenting, now.timeIntervalSince(lastSaveFailureAlertAt) >= alertCooldown else {

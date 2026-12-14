@@ -24,9 +24,11 @@ final class SnapperTests: XCTestCase {
         XCTAssertEqual(Set(shortcuts).count, shortcuts.count, "Each editor tool needs a distinct shortcut")
     }
 
-    func testEveryEditorToolIsAvailableInItsPickerGroup() {
+    func testEveryEditorToolIsAvailableInCommandPalette() {
+        let state = CanvasState(image: whiteImage(width: 100, height: 100))
+        let commands = EditorCommand.available(in: state)
         for tool in ToolType.allCases {
-            XCTAssertTrue(ToolType.tools(for: tool.primaryGroup).contains(tool), "\(tool) is missing from the picker")
+            XCTAssertTrue(commands.contains(.tool(tool)), "\(tool) is missing from the command palette")
         }
     }
 

@@ -36,8 +36,10 @@ final class HighlighterAnnotation: Annotation {
 
     func render(in context: CGContext) {
         context.saveGState()
-        context.setBlendMode(.multiply)
-        context.setStrokeColor(color.withAlphaComponent(0.4).cgColor)
+        // A translucent wash stays visible on dark captures, where multiply
+        // would leave black pixels unchanged.
+        context.setBlendMode(.normal)
+        context.setStrokeColor(color.withAlphaComponent(0.32 * color.alphaComponent).cgColor)
         context.setLineWidth(strokeWidth)
         context.setLineCap(.butt)
 

@@ -19,14 +19,14 @@ enum EditorExporter {
     }
 
     @MainActor
-    static func copyToClipboard(_ state: CanvasState, screen: NSScreen?) {
+    static func copyToClipboard(_ state: CanvasState, screen: NSScreen?, to pasteboard: NSPasteboard = .general) {
         // Commit an in-progress inline text edit so the export matches the screen.
         state.commitPendingEdits()
         guard let image = state.renderFinalImage() else { return }
         let copied = PasteboardHelper.copyImage(
-            image,
-            scale: state.sourceScale,
-            showsConfirmation: true,
+            PasteboardHelper.ImageData(image, scale: state.sourceScale),
+            to: pasteboard,
+            showsConfirmation: pasteboard == .general,
             confirmationScreen: screen
         )
         // The annotated image now lives on the clipboard, so closing the

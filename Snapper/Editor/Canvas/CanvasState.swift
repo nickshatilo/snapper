@@ -13,36 +13,46 @@ final class CanvasState {
     var annotations: [any Annotation] = []
     var isOCRProcessing: Bool
     var recognizedTextRegionCount: Int = 0
+    var hasSelectedText = false
+    @ObservationIgnored var selectRecognizedText: (() -> Void)?
+    @ObservationIgnored var copyRecognizedText: (() -> Void)?
     var zoomLevel: CGFloat = 1.0
     var panOffset: CGPoint = .zero
+    @ObservationIgnored var focusCanvas: (() -> Void)?
+    @ObservationIgnored var changeZoom: ((EditorCommand) -> Void)?
+    var controlsHidden = false
+    var showCommands = false
+    var isInteracting = false
+    var resizingFontSize: CGFloat?
+    var presentation = PresentationFrame()
     var selectedAnnotationID: UUID?
     var selectedAnnotationIDs: Set<UUID> = []
     let undoManager = UndoRedoManager()
     /// Installed by the canvas view so exporters can commit an in-progress
     /// inline text edit before rendering.
     @ObservationIgnored var pendingEditCommitHandler: (() -> Void)?
+    @ObservationIgnored var commitInspectorField: (() -> Void)?
     /// Backing scale of the display the capture came from (2 on Retina).
     /// Exports carry it so an annotated capture keeps the point size of the
     /// original instead of pasting or opening at twice the size.
     let sourceScale: CGFloat
-    /// `undoManager.revision` at the last save or copy.
+    /// Content at the last save or copy, initially the unedited capture.
     private(set) var savedRevision = 0
+    private var exportedPreview: (revision: Int, rect: CGRect)?
     /// File this document was last saved to, which the next Save overwrites;
     /// nil until the first save.
-    @ObservationIgnored var lastSavedURL: URL?
+    var lastSavedURL: URL?
 
     var imageWidth: Int { baseImage.width }
     var imageHeight: Int { baseImage.height }
 
     /// True when closing the editor now would lose edits.
     var hasUnsavedChanges: Bool {
-        // Before the first save or copy the baseline is the original capture,
-        // which undoing every edit gets back to even though the revision has
-        // moved on.
-        if savedRevision == 0, undoManager.isAtInitialState {
-            return false
-        }
-        return undoManager.revision != savedRevision
+        let current = undoManager.contentRevision
+        guard current != savedRevision else { return false }
+        if let exportedPreview, exportedPreview.revision == current,
+           exportedPreview.rect == activeCropPixelRect() { return false }
+        return true
     }
 
     init(image: CGImage, scale: CGFloat = 1) {
@@ -54,18 +64,49 @@ final class CanvasState {
     /// Records the current document as exported, clearing `hasUnsavedChanges`
     /// until the next edit, undo or redo.
     func markSaved() {
-        savedRevision = undoManager.revision
+        // A subsequent adjustment must not merge away the exported revision.
+        undoManager.endCoalescing()
+        // The user can still cancel a preview. Exporting just that region
+        // must never mark edits outside the crop as saved.
+        if let crop = activeCropPixelRect(),
+           crop != CGRect(x: 0, y: 0, width: imageWidth, height: imageHeight) {
+            exportedPreview = (undoManager.contentRevision, crop)
+        } else {
+            exportedPreview = nil
+            savedRevision = undoManager.contentRevision
+        }
     }
 
     /// Commits any in-progress edit (e.g. inline text) so the model matches
     /// what the user sees. Call before exporting.
     func commitPendingEdits() {
         pendingEditCommitHandler?()
+        commitInspectorField?()
     }
 
     func addAnnotation(_ annotation: any Annotation) {
         annotations.append(annotation)
         undoManager.recordAdd(annotation: annotation, state: self)
+    }
+
+    /// One gesture can create several annotations, such as a set of masks.
+    func addAnnotations(_ items: [any Annotation]) {
+        guard !items.isEmpty else { return }
+        annotations.append(contentsOf: items)
+        undoManager.recordAdditions(items)
+    }
+
+    func togglePresentation() {
+        var updated = presentation
+        updated.enabled.toggle()
+        setPresentation(updated)
+    }
+
+    func setPresentation(_ updated: PresentationFrame, coalescingKey: String? = nil) {
+        guard presentation != updated else { return }
+        let previous = presentation
+        presentation = updated
+        undoManager.recordPresentation(old: previous, new: updated, coalescingKey: coalescingKey)
     }
 
     func removeAnnotation(id: UUID) {
@@ -300,15 +341,16 @@ final class CanvasState {
         let imageBounds = CGRect(x: 0, y: 0, width: baseImage.width, height: baseImage.height)
         let exportRect = activeCropPixelRect() ?? imageBounds
 
-        if !annotations.contains(where: { $0.isVisible && !($0 is CropAnnotation) }) {
+        if !presentation.enabled && !annotations.contains(where: { $0.isVisible && !($0 is CropAnnotation) }) {
             // The input is already a finished, immutable bitmap. Avoid a
             // full-resolution redraw for an untouched capture or a crop alone.
             if exportRect == imageBounds { return baseImage }
             return croppedImage(in: exportRect)
         }
 
-        let outputWidth = max(1, Int(exportRect.width.rounded()))
-        let outputHeight = max(1, Int(exportRect.height.rounded()))
+        let padding = presentation.padding
+        let outputWidth = Int(exportRect.width + 2 * padding)
+        let outputHeight = Int(exportRect.height + 2 * padding)
 
         guard let context = CGContext(
             data: nil,
@@ -320,13 +362,16 @@ final class CanvasState {
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
 
-        // Render in annotation coordinate space; when crop is active, shift origin so crop rect becomes output bounds.
+        // Frame the cropped region in the same pass as the capture, so no
+        // second full-resolution buffer or resampling is needed.
         context.saveGState()
-        context.translateBy(x: -exportRect.minX, y: -exportRect.minY)
+        context.translateBy(x: padding - exportRect.minX, y: padding - exportRect.minY)
+        presentation.drawBackground(in: context, imageRect: exportRect)
+        presentation.clip(in: context, imageRect: exportRect)
         context.draw(baseImage, in: imageBounds)
 
         // Crop is applied as final output bounds, not rendered as overlay pixels.
-        for annotation in annotations where annotation.isVisible && !(annotation is CropAnnotation) {
+        for annotation in renderOrder where annotation.isVisible && !(annotation is CropAnnotation) {
             annotation.render(in: context)
         }
         context.restoreGState()

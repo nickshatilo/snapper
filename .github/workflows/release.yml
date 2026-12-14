@@ -65,9 +65,11 @@ jobs:
             exit 1
           fi
 
-          echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
-          echo "TAG=$TAG" >> $GITHUB_OUTPUT
-          echo "BUILD=$BUILD" >> $GITHUB_OUTPUT
+          {
+            echo "VERSION=$VERSION"
+            echo "TAG=$TAG"
+            echo "BUILD=$BUILD"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Require Sparkle signing key
         env:
@@ -126,8 +128,10 @@ jobs:
             exit 1
           fi
 
-          echo "identity=$IDENTITY" >> $GITHUB_OUTPUT
-          echo "keychain=$KEYCHAIN_PATH" >> $GITHUB_OUTPUT
+          {
+            echo "identity=$IDENTITY"
+            echo "keychain=$KEYCHAIN_PATH"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Build release
         run: |
@@ -263,10 +267,15 @@ jobs:
           mkdir -p "$UPDATES_DIR"
           cp "$DIST_DIR/Snapper-${VERSION}.zip" "$UPDATES_DIR/"
 
-          gh api --method POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
-            -f tag_name="$TAG" \
-            -f target_commitish="$GITHUB_SHA" \
-            --jq .body > "$UPDATES_DIR/Snapper-${VERSION}.md"
+          NOTES="$UPDATES_DIR/Snapper-${VERSION}.md"
+          if [ -s ".github/release-notes/$VERSION.md" ]; then
+            cp ".github/release-notes/$VERSION.md" "$NOTES"
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+              -f tag_name="$TAG" \
+              -f target_commitish="$GITHUB_SHA" \
+              --jq .body > "$NOTES"
+          fi
 
           GENERATE_APPCAST="$(find "$RUNNER_TEMP/spm/artifacts" -type f -name generate_appcast -perm -111 | head -n1)"
           if [ -z "$GENERATE_APPCAST" ]; then
@@ -283,7 +292,7 @@ jobs:
             -o "$GITHUB_WORKSPACE/appcast.xml" \
             "$UPDATES_DIR"
 
-          cp "$UPDATES_DIR/Snapper-${VERSION}.md" release-notes.md
+          cp "$NOTES" release-notes.md
           xmllint --noout appcast.xml
           grep -q 'sparkle-signatures:' appcast.xml
           grep -q 'sparkle:edSignature=' appcast.xml

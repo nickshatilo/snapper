@@ -32,11 +32,13 @@ final class CounterAnnotation: Annotation {
         context.setFillColor(color.cgColor)
         context.fillEllipse(in: circleRect)
 
+        let rgb = color.usingColorSpace(.sRGB) ?? .black
+        let brightness = 0.299 * rgb.redComponent + 0.587 * rgb.greenComponent + 0.114 * rgb.blueComponent
         // Draw text
         let text = style.display(for: value)
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: radius, weight: .bold),
-            .foregroundColor: NSColor.white,
+            .foregroundColor: brightness > 0.59 ? NSColor.black : NSColor.white,
         ]
 
         let attrString = NSAttributedString(string: text, attributes: attrs)

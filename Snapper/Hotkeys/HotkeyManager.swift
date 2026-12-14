@@ -25,8 +25,19 @@ final class HotkeyManager {
     /// paths at once (event tap + Carbon, or Carbon + NSEvent fallback).
     private var lastDispatched: (action: HotkeyAction, at: Date)?
 
+    var onBindingsReloaded: (() -> Void)?
+
+    /// An installed tap with no capture bindings cannot replace the menu.
+    /// Without a tap, count only the shortcuts Carbon actually registered.
     var hasActiveGlobalHotkeys: Bool {
-        eventTap != nil || !carbonHotKeyRefs.isEmpty
+        if let eventTap {
+            return CGEvent.tapIsEnabled(tap: eventTap) && Self.hasCaptureShortcut(bindings.keys)
+        }
+        return Self.hasCaptureShortcut(carbonHotkeyActionsByID.values)
+    }
+
+    static func hasCaptureShortcut(_ actions: some Sequence<HotkeyAction>) -> Bool {
+        actions.contains { $0 == .allInOneHUD || $0.captureMode != nil }
     }
 
     init(appState: AppState) {
@@ -83,6 +94,7 @@ final class HotkeyManager {
             unregisterCarbonHotkeyRefs()
             registerCarbonHotkeys()
         }
+        onBindingsReloaded?()
     }
 
     // MARK: - Matching & dispatch

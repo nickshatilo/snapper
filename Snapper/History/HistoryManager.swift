@@ -169,14 +169,14 @@ final class HistoryManager {
     /// One OCR at a time, at background priority, so a burst of captures
     /// doesn't run several Vision requests in parallel.
     private let ocrQueue = DispatchQueue(label: "com.snapper.history.ocr", qos: .background)
-    /// Longest side of the copy kept for indexing. Below
-    /// TextRecognitionService's own 4800px cap, so it isn't downscaled twice.
-    static let ocrMaxDimension: CGFloat = 2400
+    /// Keep a queued RGBA image near or below 64 MiB, even for long pages.
+    private static let ocrMaxPixels: CGFloat = 16 * 1024 * 1024
+    private static let ocrMaxWidth: CGFloat = 2400
 
     /// Recognizes text in a saved capture and stores it on the record so
     /// history search can match on screenshot text. Call off the main thread,
     /// after `saveCapture` (whose main-queue insert then precedes the lookup).
-    /// Only a downscaled copy is retained while the job waits in the queue.
+    /// Retain only the size needed for recognition while the job waits.
     func indexText(in image: CGImage, for recordID: UUID) {
         let ocrImage = Self.downscaledForOCR(image)
         ocrQueue.async { [modelContainer] in
@@ -207,12 +207,15 @@ final class HistoryManager {
     }
 
     static func downscaledForOCR(_ image: CGImage) -> CGImage {
-        let longest = CGFloat(max(image.width, image.height))
-        guard longest > ocrMaxDimension else { return image }
-        let scale = ocrMaxDimension / longest
+        // TextRecognitionService tiles vertically. A longest-side cap here
+        // used to reduce 16 px lettering on a 20,000 px page to just 2 px.
+        let width = CGFloat(image.width)
+        let height = CGFloat(image.height)
+        let scale = min(ocrMaxWidth / width, sqrt(ocrMaxPixels / (width * height)))
+        guard scale < 1 else { return image }
         let size = CGSize(
-            width: max(1, (CGFloat(image.width) * scale).rounded()),
-            height: max(1, (CGFloat(image.height) * scale).rounded())
+            width: max(1, (width * scale).rounded()),
+            height: max(1, (height * scale).rounded())
         )
         return ImageUtils.resize(image, to: size) ?? image
     }
@@ -237,10 +240,10 @@ final class HistoryManager {
         return try? modelContainer.mainContext.fetch(descriptor).first
     }
 
+    private static let thumbnailDirectory = Constants.App.historyDirectory.appendingPathComponent("thumbnails")
+
     static func saveThumbnail(_ image: CGImage, for recordID: UUID) -> URL? {
-        let url = Constants.App.historyDirectory
-            .appendingPathComponent("thumbnails")
-            .appendingPathComponent("\(recordID.uuidString).png")
+        let url = thumbnailDirectory.appendingPathComponent("\(recordID.uuidString).png")
 
         try? FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(),
@@ -307,20 +310,41 @@ final class HistoryManager {
             let descriptor = FetchDescriptor<CaptureRecord>(predicate: predicate)
             guard let records = try? modelContainer.mainContext.fetch(descriptor), !records.isEmpty else { return }
 
-            for record in records {
-                Self.removeManagedFiles(for: record)
-                modelContainer.mainContext.delete(record)
+            // A failed store write must not leave the surviving records with
+            // missing thumbnails. Read the paths before SwiftData invalidates
+            // the deleted objects, and only remove files after a successful save.
+            let thumbnails = records.compactMap { Self.managedThumbnail(for: $0, in: Self.thumbnailDirectory) }
+            let context = modelContainer.mainContext
+            for record in records { context.delete(record) }
+            do {
+                try context.save()
+            } catch {
+                context.rollback()
+                PasteboardHelper.showStatus("Couldn’t remove captures from history", systemImage: "exclamationmark.triangle")
+                return
             }
-            try? modelContainer.mainContext.save()
+            for url in thumbnails { Self.removeThumbnail(at: url) }
             NotificationCenter.default.post(name: .historyDidChange, object: nil)
         }
     }
 
-    static func removeManagedFiles(for record: CaptureRecord) {
-        if let thumbPath = record.thumbnailPath {
-            try? FileManager.default.removeItem(atPath: thumbPath)
+    static func managedThumbnail(for record: CaptureRecord, in directory: URL) -> URL? {
+        guard let path = record.thumbnailPath, !path.isEmpty else { return nil }
+        // Only a thumbnail we could have created for this record is ours to remove.
+        let thumbnail = directory.appendingPathComponent("\(record.id.uuidString).png").standardizedFileURL
+        guard thumbnail == URL(fileURLWithPath: path).standardizedFileURL else { return nil }
+        guard record.filePath.isEmpty || thumbnail != URL(fileURLWithPath: record.filePath).standardizedFileURL else {
+            return nil
         }
+        return thumbnail
     }
+
+    static func removeThumbnail(at url: URL) {
+        // A replaced thumbnail path must never recursively delete a directory.
+        guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
 }
 
 /// Posted as the object of `.historyRecordFileSaved` when a capture that had

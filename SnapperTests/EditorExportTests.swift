@@ -84,7 +84,7 @@ final class EditorExportTests: XCTestCase {
         XCTAssertFalse(state.hasUnsavedChanges)
     }
 
-    func testCoalescedEditAfterSaveCountsAsUnsaved() {
+    func testWidthEditsCoalesceOnlyWithinOneSaveBoundary() {
         let state = CanvasState(image: solidImage())
         let original = makeRect()
         state.addAnnotation(original)
@@ -92,10 +92,14 @@ final class EditorExportTests: XCTestCase {
         state.markSaved()
         XCTAssertFalse(state.hasUnsavedChanges)
 
-        // Folds into the existing undo entry rather than adding one.
+        // Continue adjusting immediately after export, then undo to the saved width.
+        state.replaceAnnotations([rect(original, width: 6)], coalescingKey: "width")
         state.replaceAnnotations([rect(original, width: 8)], coalescingKey: "width")
-        XCTAssertEqual(state.undoManager.undoCount, 2)
+        XCTAssertEqual(state.undoManager.undoCount, 3)
         XCTAssertTrue(state.hasUnsavedChanges)
+        state.undoManager.undo(state: state)
+        XCTAssertEqual((state.annotations.first as? RectangleAnnotation)?.strokeWidth, 4)
+        XCTAssertFalse(state.hasUnsavedChanges)
     }
 
     func testRevisionIncreasesOnEveryHistoryChange() {

@@ -5,9 +5,18 @@ final class PinnedScreenshotManager {
     private let appState: AppState
     private var observerTokens: [NSObjectProtocol] = []
     private var persistWorkItem: DispatchWorkItem?
+    private let defaults: UserDefaults
+    private let pinsDirectory: URL
+    private var unrestored: [UUID: [String: Any]] = [:]
 
-    init(appState: AppState) {
+    init(
+        appState: AppState,
+        defaults: UserDefaults = .standard,
+        pinsDirectory: URL = Constants.App.supportDirectory.appendingPathComponent("Pins", isDirectory: true)
+    ) {
         self.appState = appState
+        self.defaults = defaults
+        self.pinsDirectory = pinsDirectory
         observeNotifications()
         restorePersistedState()
     }
@@ -75,6 +84,7 @@ final class PinnedScreenshotManager {
         let panel = PinnedScreenshotPanel(image: image, scale: pointScale, frame: panelFrame, id: id)
         panel.currentOpacity = opacity ?? CGFloat(appState.defaultPinnedOpacity)
         panel.isLocked = locked
+        unrestored[id] = nil
         panels[panel.imageID] = panel
         panel.makeKeyAndOrderFront(nil)
         // Set after the initial frame/opacity so restoring doesn't persist
@@ -103,25 +113,17 @@ final class PinnedScreenshotManager {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: item)
     }
 
-    private var pinsDirectory: URL? {
-        guard let appSupport = FileManager.default.urls(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask
-        ).first else { return nil }
-        let directory = appSupport.appendingPathComponent("Snapper/Pins", isDirectory: true)
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        return directory
-    }
-
     private func persistState() {
         persistWorkItem?.cancel()
         persistWorkItem = nil
-        var states: [[String: Any]] = []
+        var states = Array(unrestored.values)
+        try? FileManager.default.createDirectory(at: pinsDirectory, withIntermediateDirectories: true)
         for (id, panel) in panels {
-            if let directory = pinsDirectory {
-                let imageURL = directory.appendingPathComponent("\(id.uuidString).png")
-                if !FileManager.default.fileExists(atPath: imageURL.path) {
-                    _ = ImageUtils.save(panel.sourceImage, to: imageURL, format: .png)
+            let imageURL = pinsDirectory.appendingPathComponent("\(id.uuidString).png")
+            if !FileManager.default.fileExists(atPath: imageURL.path) {
+                // A failed encode must not leave a partial file that blocks a retry.
+                if !ImageUtils.save(panel.sourceImage, to: imageURL, format: .png, scale: panel.sourceScale) {
+                    try? FileManager.default.removeItem(at: imageURL)
                 }
             }
             let state: [String: Any] = [
@@ -136,49 +138,47 @@ final class PinnedScreenshotManager {
             ]
             states.append(state)
         }
-        UserDefaults.standard.set(states, forKey: Constants.Keys.pinnedScreenshots)
-        removeOrphanedPinImages(keeping: Set(panels.keys))
+        defaults.set(states, forKey: Constants.Keys.pinnedScreenshots)
+        removeOrphanedPinImages(keeping: Set(panels.keys).union(unrestored.keys))
     }
 
     private func removeOrphanedPinImages(keeping ids: Set<UUID>) {
-        guard let directory = pinsDirectory,
-              let files = try? FileManager.default.contentsOfDirectory(
-                at: directory,
-                includingPropertiesForKeys: nil
-              ) else { return }
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: pinsDirectory,
+            includingPropertiesForKeys: [.isRegularFileKey]
+        ) else { return }
         for file in files where file.pathExtension == "png" {
             guard let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent),
-                  !ids.contains(id) else { continue }
+                  !ids.contains(id),
+                  (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
             try? FileManager.default.removeItem(at: file)
         }
     }
 
     private func restorePersistedState() {
-        guard let states = UserDefaults.standard.array(
-            forKey: Constants.Keys.pinnedScreenshots
-        ) as? [[String: Any]],
-        let directory = pinsDirectory else { return }
+        guard let states = defaults.array(forKey: Constants.Keys.pinnedScreenshots) as? [[String: Any]] else { return }
 
         for state in states {
             guard let idString = state["id"] as? String,
-                  let id = UUID(uuidString: idString),
-                  let x = (state["x"] as? NSNumber)?.doubleValue,
+                  let id = UUID(uuidString: idString), panels[id] == nil else { continue }
+
+            // A temporarily unreadable pin is not an orphan. Keep its file
+            // and metadata through this session and retry on the next launch.
+            unrestored[id] = state
+            let imageURL = pinsDirectory.appendingPathComponent("\(id.uuidString).png")
+            guard let x = (state["x"] as? NSNumber)?.doubleValue,
                   let y = (state["y"] as? NSNumber)?.doubleValue,
                   let width = (state["width"] as? NSNumber)?.doubleValue,
-                  let height = (state["height"] as? NSNumber)?.doubleValue else { continue }
-
-            let imageURL = directory.appendingPathComponent("\(id.uuidString).png")
-            guard let nsImage = NSImage(contentsOf: imageURL),
-                  let cgImage = nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-                continue
-            }
+                  let height = (state["height"] as? NSNumber)?.doubleValue,
+                  x.isFinite, y.isFinite, width.isFinite, height.isFinite, width > 0, height > 0,
+                  let loaded = ImageUtils.loadImage(at: imageURL) else { continue }
 
             // Defer persistence until every pin is restored — persisting per pin
             // would run orphan cleanup with only the pins restored so far in
             // `panels`, deleting the image files of pins not yet restored.
             pinImage(
-                cgImage,
-                scale: (state["scale"] as? NSNumber).map { CGFloat($0.doubleValue) } ?? 1,
+                loaded.image,
+                scale: (state["scale"] as? NSNumber).map { CGFloat($0.doubleValue) } ?? loaded.scale,
                 frame: NSRect(x: x, y: y, width: width, height: height),
                 id: id,
                 opacity: (state["opacity"] as? NSNumber).map { CGFloat($0.doubleValue) },
@@ -187,8 +187,7 @@ final class PinnedScreenshotManager {
             )
         }
 
-        // Persist once now that all panels exist, reconciling UserDefaults and
-        // pruning image files for any pins that failed to restore.
+        // Reconcile after all the restorable panels exist.
         persistState()
     }
 }

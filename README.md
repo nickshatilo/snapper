@@ -1,119 +1,65 @@
-# Snapper
+<p align="center">
+  <img src="website/public/icon.png" width="96" alt="">
+</p>
 
-Open-source screenshot tool for macOS. Capture, annotate and search screenshots locally, without an account or subscription.
+<h1 align="center">Snapper</h1>
 
-![macOS 14+](https://img.shields.io/badge/macOS-14%2B-blue)
-![Swift](https://img.shields.io/badge/Swift-5.9-orange)
-![License](https://img.shields.io/badge/License-MIT-green)
-[![CI](https://github.com/nickshatilo/snapper/actions/workflows/ci.yml/badge.svg)](https://github.com/nickshatilo/snapper/actions/workflows/ci.yml)
+<p align="center">
+  Capture a scrolling page, mark up a detail, or copy text from anywhere on your Mac.<br>
+  Free and open source for macOS 14 and later.
+</p>
 
-## Features
+<p align="center">
+  <strong><a href="https://github.com/nickshatilo/snapper/releases/latest/download/Snapper-latest.dmg">Download for Mac</a></strong>
+  &nbsp; · &nbsp; <a href="https://snapper.tools/#features">Try the demo</a>
+  &nbsp; · &nbsp; <a href="https://github.com/nickshatilo/snapper/releases">Release notes</a>
+</p>
 
-**Capture Modes**
-- **Fullscreen** — every connected display, composed into one image
-- **Area Selection** — crosshair with live pixel dimensions, optional magnifier and frozen screen. Hold Space while dragging to move the frame, then release Space to keep resizing.
-- **Window Capture** — hover-to-highlight, optional window shadow
-- **All-in-One HUD** — open the palette with ⌘⇧5. Press 1–5 for Area, Screen, Window, Scroll or Text. Choose an optional delay, then press Return to capture or Escape to cancel.
-- **Scrolling Capture** — auto-scroll and stitch long content
-- **OCR** — select area, extract text on-device via Apple Vision (copied to clipboard)
-- **Self-Timer** — 3/5/10 second countdown on any capture mode from the HUD, Esc to cancel
+![Snapper’s editor with a resizable “Meet here” label and a curved arrow pointing to a lakeside dock](docs/screenshots/editor.webp)
 
-**Quick Access Overlay**
-- Floating thumbnail after every capture, persistent until dismissed
-- Stack multiple captures, drag-and-drop into any app
-- One-click copy, save or reveal in Finder, annotate, pin, or move to Trash
+## Take your first screenshot
 
-**Annotation Editor**
-- Arrow, rectangle, ellipse, line, pencil, highlighter, text, blur, pixelate, spotlight, counter, crop
-- OCR tool to select and copy text from any screenshot
-- Undo/redo, keyboard shortcuts for every tool
+Open the DMG, drag Snapper to Applications, then launch it from there. Allow **Screen Recording** for captures and **Accessibility** for global shortcuts and automatic scrolling.
 
-**Floating Screenshots**
-- Pin captures as always-on-top windows
-- Resize, adjust opacity, lock in place
-- Persists across app restarts
+<p align="center">
+  <img src="website/public/app/palette.png" width="493" alt="Capture palette with Area, Screen, Window, Scroll, Text and a timer">
+</p>
 
-**History**
-- Local SQLite database via SwiftData
-- Search by recognized text, app or filename with ⌘F, filter by capture type, and remove entries without deleting saved files
-- Configurable retention
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>3</kbd> | Capture all connected displays in one image. |
+| <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>4</kbd> | Drag to select an area. Hold Space to move the selection. |
+| <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>5</kbd> | Open the palette. Press 1–5 to choose a mode, then Return. |
 
-**Other**
-- Menu bar agent app (no dock icon)
-- Global hotkeys via CGEvent taps (replaces ⌘⇧3/4/5)
-- Fully customizable shortcuts with conflict detection
-- Auto-updates via Sparkle
-- Launch at login
-- Show or hide desktop icons from the menu bar
+Change these in **Settings → Shortcuts**. For a long page, choose **Scroll**, select one scrolling pane and keep the pointer over it. **Stop** keeps the capture. **Escape** discards it.
 
-Updates are delivered in-app through Sparkle. Snapper verifies both the signed
-appcast and update archive before installing, while macOS independently verifies
-the Developer ID signature and notarization.
+## After the shot
 
-## Install
+Drag the thumbnail into a chat, pin it above your windows, or click it to edit. In the editor, press <kbd>⌘</kbd> <kbd>K</kbd> to find any tool. Drag a label’s corner to resize it, or press <kbd>N</kbd> and drag to add a numbered arrow.
 
-### Download
+| Crop a screenshot | Find it again |
+| --- | --- |
+| ![Crop handles around a mountain peak with the surrounding sky dimmed](docs/screenshots/crop.webp) | ![Capture History showing six screenshots and a search field](website/public/app/history.webp) |
+| Drag inside the frame to move it. Press Return to apply. | Search by app, filename or words in the image. |
 
-Grab the latest `.dmg` from [Releases](https://github.com/nickshatilo/snapper/releases).
+Text recognition and history stay on your Mac. To hide sensitive details, use **Solid cover** and review the exported image. The original capture and its history entry can still contain the text.
 
-### Build from Source
+<details>
+<summary><strong>Build and test from source</strong></summary>
 
-Requires Xcode 16+ and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
+Use Xcode 16 or later and [XcodeGen](https://github.com/yonaskolb/XcodeGen). Set `DEVELOPMENT_TEAM` and `CODE_SIGN_IDENTITY` in [project.yml](project.yml) to match your Apple signing certificate. All builds and tests require valid signing.
 
-```bash
+```sh
 brew install xcodegen
-git clone https://github.com/nickshatilo/snapper.git
-cd snapper
 xcodegen generate
+xcodebuild test -scheme Snapper -destination 'platform=macOS'
 open Snapper.xcodeproj
 ```
 
-Build and run the `Snapper` scheme.
+Regenerate the project after changing settings or adding, removing or moving Swift files. Run the **Snapper** scheme in Xcode.
 
-The project uses manual Developer ID signing with the maintainer's team. To build
-with your own Apple certificate, change `DEVELOPMENT_TEAM` and `CODE_SIGN_IDENTITY`
-in `project.yml` before running `xcodegen generate`.
+The [website workflow](.github/workflows/website.yml) tests the site and deploys changes from `main`. The [release workflow](.github/workflows/release.yml) checks the version and publishes signed builds on version tags.
 
-### Permissions
+</details>
 
-Snapper needs two permissions on first launch:
-
-1. **Screen Recording** — for capturing your screen
-2. **Accessibility** — for global hotkey registration
-
-## Default Shortcuts
-
-| Shortcut | Action |
-|----------|--------|
-| `⌘⇧3` | Capture Fullscreen |
-| `⌘⇧4` | Capture Area |
-| `⌘⇧5` | All-in-One HUD |
-
-Window, scrolling, OCR and timer capture and the desktop-icons toggle have no
-shortcut by default. Assign or change any of them in Settings → Shortcuts.
-
-## Website verification
-
-Run the following from the repository root with Node 22. The browser tests load the built files directly, exercise the capture demo in Chromium and WebKit, and verify downloaded files.
-
-```bash
-cd website
-npm ci
-npm run build
-npx playwright install --only-shell chromium webkit
-npm test
-```
-
-The sample uses bundled photos and prepared text captions. It does not request screen access. The Mac app uses Vision to recognize text on-device.
-
-## Contributing
-
-1. Fork the repo
-2. Create a feature branch
-3. Make your changes
-4. Run tests: `xcodebuild test -scheme Snapper -destination 'platform=macOS'`
-5. Open a PR
-
-## License
-
-[MIT](LICENSE)
+[MIT license](LICENSE) · Sample photos from Unsplash — [Lake](https://images.unsplash.com/photo-1470770841072-f978cf4d019e), [Peaks](https://images.unsplash.com/photo-1519681393784-d120267933ba) and [Balloons](https://images.unsplash.com/photo-1507608616759-54f48f0af0ee)

@@ -9,11 +9,13 @@ final class HistoryManagerTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let exportedURL = directory.appendingPathComponent("exported.png")
-        let thumbnailURL = directory.appendingPathComponent("thumbnail.png")
+        let id = UUID()
+        let thumbnailURL = directory.appendingPathComponent("\(id.uuidString).png")
         try Data("export".utf8).write(to: exportedURL)
         try Data("thumbnail".utf8).write(to: thumbnailURL)
 
         let record = CaptureRecord(
+            id: id,
             captureType: "area",
             width: 100,
             height: 100,
@@ -21,7 +23,8 @@ final class HistoryManagerTests: XCTestCase {
             thumbnailPath: thumbnailURL.path
         )
 
-        HistoryManager.removeManagedFiles(for: record)
+        let managed = try XCTUnwrap(HistoryManager.managedThumbnail(for: record, in: directory))
+        HistoryManager.removeThumbnail(at: managed)
 
         XCTAssertTrue(
             FileManager.default.fileExists(atPath: exportedURL.path),

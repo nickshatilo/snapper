@@ -1,0 +1,62 @@
+import AppKit
+import XCTest
+@testable import Snapper
+
+final class CaptureAuditTests: XCTestCase {
+    func testHidingMenuRequiresShortcutThatCanStartCapture() {
+        XCTAssertFalse(HotkeyManager.hasCaptureShortcut([HotkeyAction]()))
+        XCTAssertFalse(HotkeyManager.hasCaptureShortcut([HotkeyAction.toggleDesktopIcons]))
+        XCTAssertTrue(HotkeyManager.hasCaptureShortcut([HotkeyAction.allInOneHUD]))
+        XCTAssertTrue(HotkeyManager.hasCaptureShortcut([HotkeyAction.toggleDesktopIcons, .captureArea]))
+    }
+
+    func testOCRPreservesNewerClipboardAndDistinguishesErrorsFromNoText() {
+        typealias Outcome = OCRCaptureController.RecognitionOutcome
+        XCTAssertEqual(Outcome(text: nil, initialChangeCount: 2, currentChangeCount: 2), .failed)
+        XCTAssertEqual(Outcome(text: "   ", initialChangeCount: 2, currentChangeCount: 2), .empty)
+        XCTAssertEqual(Outcome(text: " hello ", initialChangeCount: 2, currentChangeCount: 2), .copy("hello"))
+        XCTAssertEqual(Outcome(text: "hello", initialChangeCount: 2, currentChangeCount: 3), .clipboardChanged)
+    }
+
+    @MainActor
+    func testTallCaptureRecognizesBothEndsAndOverlapOnlyOnce() async throws {
+        let source = EditorFixTests.Bitmap(width: 720, height: 8400)
+        source.fill(CGRect(x: 0, y: 0, width: 720, height: 8400), r: 1, g: 1, b: 1)
+        let labels = ["Morning", "Afternoon", "Evening"]
+        let positions: [CGFloat] = [8100, 4200, 100]
+        for (text, y) in zip(labels, positions) {
+            let label = TextAnnotation(position: CGPoint(x: 80, y: y), text: text,
+                                       fontName: "Helvetica", fontSize: 56, color: .black)
+            label.render(in: source.context)
+        }
+        let blocks = try await TextRecognitionService.recognizeTextBlocks(in: source.image())
+        XCTAssertEqual(blocks.map { $0.text.lowercased() }, labels.map { $0.lowercased() })
+        for (block, y) in zip(blocks, positions) {
+            XCTAssertEqual(block.imageRect.midY, y, accuracy: 65)
+        }
+    }
+
+    func testLiveSelectionComposesOnlySelectedPixelsAtParticipatingDisplayScale() throws {
+        func display(_ x: Int, scale: Int, red: CGFloat) -> ScreenCaptureService.DisplayCapture {
+            let bitmap = EditorFixTests.Bitmap(width: 80 * scale, height: 60 * scale)
+            bitmap.fill(CGRect(x: 0, y: 0, width: 80 * scale, height: 60 * scale), r: red, g: 0, b: 0)
+            return .init(frame: CGRect(x: x, y: -10, width: 80, height: 60),
+                         scale: CGFloat(scale), image: bitmap.image())
+        }
+        let displays = [display(-80, scale: 1, red: 1), display(0, scale: 1, red: 0), display(80, scale: 2, red: 1)]
+        let selection = CGRect(x: -10, y: 15, width: 90, height: 12)
+        let capture = try ScreenCaptureService.composeDisplays(displays, selection: selection)
+        XCTAssertEqual(capture.sourceRect, selection)
+        XCTAssertEqual(capture.scale, 1)
+        XCTAssertEqual(capture.image.width, 90)
+        XCTAssertEqual(capture.image.height, 12)
+        let result = EditorFixTests.Bitmap(width: 90, height: 12)
+        result.context.draw(capture.image, in: CGRect(x: 0, y: 0, width: 90, height: 12))
+        XCTAssertEqual(result.pixel(x: 9, y: 6).r, 255)
+        XCTAssertEqual(result.pixel(x: 10, y: 6).r, 0)
+        XCTAssertEqual(result.pixel(x: 89, y: 6).a, 255)
+        let retina = try ScreenCaptureService.composeDisplays(displays, selection: selection.offsetBy(dx: 5, dy: 0))
+        XCTAssertEqual(retina.scale, 2)
+        XCTAssertEqual(retina.image.width, 180)
+    }
+}

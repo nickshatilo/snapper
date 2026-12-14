@@ -11,14 +11,16 @@ final class ArrowAnnotation: Annotation {
     let color: NSColor
     let strokeWidth: CGFloat
     let style: ArrowStyle
+    let stepNumber: Int?
 
     var boundingRect: CGRect {
-        CGRect(
+        let frame = CGRect(
             x: min(start.x, end.x) - 10,
             y: min(start.y, end.y) - 10,
             width: abs(end.x - start.x) + 20,
             height: abs(end.y - start.y) + 20
         )
+        return stepNumber == nil ? frame : frame.union(CGRect(x: start.x - 16, y: start.y - 16, width: 32, height: 32))
     }
 
     init(
@@ -27,7 +29,8 @@ final class ArrowAnnotation: Annotation {
         end: NSPoint,
         color: NSColor,
         strokeWidth: CGFloat,
-        style: ArrowStyle
+        style: ArrowStyle,
+        stepNumber: Int? = nil
     ) {
         self.id = id
         self.start = start
@@ -35,6 +38,7 @@ final class ArrowAnnotation: Annotation {
         self.color = color
         self.strokeWidth = strokeWidth
         self.style = style
+        self.stepNumber = stepNumber
     }
 
     func render(in context: CGContext) {
@@ -134,6 +138,9 @@ final class ArrowAnnotation: Annotation {
             context.strokePath()
         }
 
+        if let stepNumber {
+            CounterAnnotation(position: start, value: stepNumber, style: .numbers, color: color).render(in: context)
+        }
         context.restoreGState()
     }
 
@@ -153,6 +160,7 @@ final class ArrowAnnotation: Annotation {
 
     func hitTest(point: CGPoint) -> Bool {
         let tolerance = AnnotationGeometry.strokeHitTolerance
+        if stepNumber != nil, hypot(point.x - start.x, point.y - start.y) <= 16 + tolerance { return true }
         // Arrowhead: anything within the head's reach of the tip.
         if hypot(point.x - end.x, point.y - end.y) <= headLength + tolerance {
             return true
@@ -193,10 +201,24 @@ final class ArrowAnnotation: Annotation {
             end: end,
             color: color,
             strokeWidth: strokeWidth,
-            style: style
+            style: style,
+            stepNumber: stepNumber
         )
         copy.zOrder = zOrder
         copy.isVisible = isVisible
         return copy
+    }
+}
+
+extension CanvasState {
+    func toggleStep() {
+        guard let arrow = selectedAnnotation() as? ArrowAnnotation else { return }
+        let number = arrow.stepNumber == nil ? ToolManager.nextCounterValue(in: annotations) : nil
+        let updated = ArrowAnnotation(id: arrow.id, start: arrow.start, end: arrow.end,
+                                      color: arrow.color, strokeWidth: arrow.strokeWidth,
+                                      style: arrow.style, stepNumber: number)
+        updated.zOrder = arrow.zOrder
+        updated.isVisible = arrow.isVisible
+        replaceAnnotation(updated)
     }
 }

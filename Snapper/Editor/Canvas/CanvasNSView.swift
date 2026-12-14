@@ -8,17 +8,48 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
 
     private var trackingArea: NSTrackingArea?
     private var isDragging = false
-    private var isPanning = false
+    private var panAnchor: (point: CGPoint, offset: CGPoint)?
+    private var spaceHeld = false
+    private var viewportPadding: CGFloat = 0
+    private var alignment: CanvasAlignment?
+    private var guides = CanvasAlignment.Result()
+    private var duplicatePreview: [any Annotation] = []
+    private var bypassSnapping = false
     private var hasInitializedViewport = false
-    private var viewportImageSize: CGSize = .zero
+    private var fitViewportSize: CGSize?
+    private weak var viewportImage: CGImage?
     private var wasTextSelectionToolActive = false
     private var wasCropToolActive = false
     private var hasCompletedTextRecognition = false
     private var textRecognitionTask: Task<Void, Never>?
     private var nextTextRecognitionRetryDate: Date = .distantPast
-    private var recognizedTextBlocks: [OCRTextBlock] = []
-    private var recognizedTextRectsByID: [UUID: CGRect] = [:]
-    private var selectedTextBlockIDs: Set<UUID> = []
+    private var allTextBlocks: [OCRTextBlock] = [] {
+        didSet { filteredRevision = nil }
+    }
+    private var filteredRevision: Int?
+    private var filteredBlocks: [OCRTextBlock] = []
+    private var recognizedTextBlocks: [OCRTextBlock] {
+        // A crop or undo can replace the source before the next draw pass.
+        guard viewportImage === canvasState.baseImage else { return [] }
+        // OCR mode can't move annotations, but undo/redo can change masks.
+        // Avoid intersecting every word with every mask on each drag event.
+        let revision = canvasState.undoManager.revision
+        if filteredRevision != revision {
+            filteredBlocks = SmartRedaction.visibleText(allTextBlocks, annotations: canvasState.annotations)
+            filteredRevision = revision
+            if !selectedTextBlockIDs.isEmpty {
+                selectedTextBlockIDs.formIntersection(filteredBlocks.map(\.id))
+            }
+        }
+        return filteredBlocks
+    }
+    private var selectedTextBlockIDs: Set<UUID> = [] {
+        didSet {
+            if oldValue.isEmpty != selectedTextBlockIDs.isEmpty {
+                canvasState.hasSelectedText = !selectedTextBlockIDs.isEmpty
+            }
+        }
+    }
     private var selectedAnnotationIDs: Set<UUID> = []
     private var textSelectionStartPoint: CGPoint?
     private var textSelectionRect: CGRect?
@@ -29,13 +60,16 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
     private var contextMenuAnnotationID: UUID?
     private var hoverImagePoint: CGPoint?
     private var drawnRotationHandle: RotationHandle?
+    private var showingResizeCursor = false
     private var annotationEditSession: AnnotationEditSession?
     private var inlineTextEditSession: InlineTextEditSession?
     private var suppressInlineTextEndHandling = false
 
     private struct AnnotationEditSession {
         enum Mode {
-            case move([UUID: any Annotation])
+            case move([any Annotation], duplicate: Bool)
+            case drawCrop
+            case endpoint(start: Bool)
             case resize(AnnotationResizeHandle, rotation: CGFloat)
             case rotate(
                 initialPointerAngle: CGFloat,
@@ -120,11 +154,16 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         wantsLayer = true
         layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
         layer?.masksToBounds = true
-        viewportImageSize = CGSize(width: canvasState.imageWidth, height: canvasState.imageHeight)
+        viewportImage = canvasState.baseImage
         installPendingEditCommitHandler()
     }
 
     private func installPendingEditCommitHandler() {
+        canvasState.selectRecognizedText = { [weak self] in
+            self?.selectAllRecognizedText()
+            self?.needsDisplay = true
+        }
+        canvasState.copyRecognizedText = { [weak self] in _ = self?.copySelectedTextToPasteboard() }
         canvasState.pendingEditCommitHandler = { [weak self] in
             self?.finishInlineTextEditing(commit: true)
         }
@@ -176,10 +215,9 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         context.scaleBy(x: canvasState.zoomLevel, y: canvasState.zoomLevel)
 
         let imageRect = CGRect(x: 0, y: 0, width: canvasState.imageWidth, height: canvasState.imageHeight)
-        if toolManager.currentTool == .crop, let cropRect = activeCropPreviewRect() {
-            drawBaseAndAnnotations(in: context, imageRect: imageRect, clipRect: cropRect)
-        } else {
-            drawBaseAndAnnotations(in: context, imageRect: imageRect, clipRect: nil)
+        drawBaseAndAnnotations(in: context, imageRect: imageRect)
+        if toolManager.currentTool == .crop, let cropRect = canvasState.activeCropPixelRect() {
+            drawCropOverlay(in: context, rect: cropRect, bounds: imageRect)
         }
 
         if toolManager.currentTool == .ocr {
@@ -187,9 +225,10 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         }
 
         drawnRotationHandle = nil
-        if toolManager.currentTool != .ocr {
+        if toolManager.currentTool != .ocr && (!canvasState.controlsHidden || toolManager.currentTool == .crop) {
             drawAnnotationSelectionOverlay(in: context)
             drawAnnotationMarqueeOverlay(in: context)
+            guides.draw(in: context, bounds: imageRect, zoom: canvasState.zoomLevel)
         }
 
         context.restoreGState()
@@ -225,22 +264,32 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
 
     private func drawBaseAndAnnotations(
         in context: CGContext,
-        imageRect: CGRect,
-        clipRect: CGRect?
+        imageRect: CGRect
     ) {
-        if let clipRect {
-            context.saveGState()
-            context.clip(to: clipRect)
+        context.saveGState()
+        // While cropping, retain the surrounding pixels and all covers so the
+        // user can adjust the boundary without losing context.
+        if toolManager.currentTool != .crop {
+            canvasState.presentation.drawBackground(in: context, imageRect: imageRect)
+            canvasState.presentation.clip(in: context, imageRect: imageRect)
         }
-
+        context.clip(to: imageRect)
         context.draw(canvasState.baseImage, in: imageRect)
-        for annotation in canvasState.annotations where shouldRender(annotation) {
-            annotation.render(in: context)
+        if duplicatePreview.isEmpty {
+            for annotation in canvasState.renderOrder where shouldRender(annotation) {
+                annotation.render(in: context)
+            }
+        } else {
+            // A dragged blur/pixelation samples the original image. Never let
+            // that preview reveal content underneath an existing solid cover.
+            let combined = canvasState.annotations + duplicatePreview
+            for cover in [false, true] {
+                for annotation in combined where (annotation.type == .cover) == cover && shouldRender(annotation) {
+                    annotation.render(in: context)
+                }
+            }
         }
-
-        if clipRect != nil {
-            context.restoreGState()
-        }
+        context.restoreGState()
     }
 
     private func shouldRender(_ annotation: any Annotation) -> Bool {
@@ -255,7 +304,7 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
 
     private func shouldAutoSwitchToSelectionAfterCommit(from tool: ToolType) -> Bool {
         switch tool {
-        case .arrow, .rectangle, .ellipse, .line, .blur, .pixelate, .spotlight:
+        case .arrow, .rectangle, .ellipse, .line, .cover, .blur, .pixelate, .spotlight:
             return true
         default:
             return false
@@ -269,28 +318,31 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         hoverImagePoint = imagePoint(from: viewPoint)
         synchronizeAnnotationSelectionState()
 
-        if let session = inlineTextEditSession,
-           !session.textField.frame.contains(viewPoint) {
+        if let session = inlineTextEditSession {
+            guard !session.textField.frame.contains(viewPoint) else { return }
             finishInlineTextEditing(commit: true)
         }
 
-        if event.modifierFlags.contains(.option) || toolManager.currentTool == .hand {
-            isPanning = true
+        window?.makeFirstResponder(self)
+        let option = event.modifierFlags.contains(.option)
+        let point = imagePoint(from: viewPoint)
+        if spaceHeld || toolManager.currentTool == .hand ||
+            (option && (toolManager.currentTool != .textSelect || topmostAnnotation(at: point) == nil)) {
+            panAnchor = (viewPoint, canvasState.panOffset)
+            NSCursor.closedHand.set()
             return
         }
+        bypassSnapping = event.modifierFlags.contains(.control)
 
         if toolManager.currentTool == .crop {
-            let point = imagePoint(from: viewPoint)
             let cropAnnotation = ensureActiveCropAnnotation()
             setSelectedAnnotationIDs([cropAnnotation.id], primaryID: cropAnnotation.id)
-            let hitCrop: (any Annotation)? = cropAnnotation.hitTest(point: point) ? cropAnnotation : nil
-            _ = beginAnnotationInteraction(at: point, hitAnnotation: hitCrop)
+            _ = beginAnnotationInteraction(at: point, hitAnnotation: cropAnnotation)
             needsDisplay = true
             return
         }
 
         if toolManager.currentTool != .textSelect && toolManager.currentTool != .ocr {
-            let point = imagePoint(from: viewPoint)
             let hitAnnotation = topmostAnnotation(at: point)
             let isToggleSelecting = event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command)
 
@@ -321,10 +373,10 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
                 return
             }
 
-            // The still-selected annotation's resize/rotate handles stay
-            // grabbable with any tool (tools like pencil/text/counter don't
-            // auto-switch to selection after committing).
-            if beginHandleInteractionIfNeeded(at: point) {
+            // Continuous numbering and privacy masks always start fresh,
+            // even near the previous annotation's handles.
+            if toolManager.currentTool != .counter, toolManager.currentTool != .cover,
+               beginHandleInteractionIfNeeded(at: point) {
                 needsDisplay = true
                 return
             }
@@ -335,7 +387,6 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         }
 
         if toolManager.currentTool == .textSelect {
-            let point = imagePoint(from: viewPoint)
             let hitAnnotation = topmostAnnotation(at: point)
             let isToggleSelecting = event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command)
 
@@ -355,6 +406,14 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
                 return
             }
 
+            // Visible handles belong to the current selection even when
+            // another mark lies directly under the pointer.
+            if !option, !isToggleSelecting, beginHandleInteractionIfNeeded(at: point) {
+                clearTextSelection()
+                needsDisplay = true
+                return
+            }
+
             if let hitAnnotation {
                 if selectedAnnotationIDs.isEmpty || !selectedAnnotationIDs.contains(hitAnnotation.id) {
                     setSelectedAnnotationIDs([hitAnnotation.id], primaryID: hitAnnotation.id)
@@ -364,7 +423,7 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
                 }
             }
 
-            if beginAnnotationInteraction(at: point, hitAnnotation: hitAnnotation) {
+            if beginAnnotationInteraction(at: point, hitAnnotation: hitAnnotation, duplicate: option) {
                 clearTextSelection()
                 needsDisplay = true
                 return
@@ -383,17 +442,21 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         }
 
         if toolManager.currentTool == .ocr {
-            let point = clampedImagePoint(imagePoint(from: viewPoint))
-            beginTextSelection(at: point)
+            beginTextSelection(at: clampedImagePoint(point))
             needsDisplay = true
             return
         }
 
         isDragging = true
-        let point = imagePoint(from: viewPoint)
-        toolManager.mouseDown(at: point, canvasState: canvasState)
+        switch toolManager.currentTool {
+        case .rectangle, .ellipse, .arrow, .line:
+            alignment = CanvasAlignment(bounds: imageBounds(), annotations: canvasState.annotations)
+        default:
+            alignment = nil
+        }
+        toolManager.mouseDown(at: alignedPoint(point), canvasState: canvasState)
 
-        if toolManager.currentTool == .text || toolManager.currentTool == .counter,
+        if toolManager.currentTool == .text,
            let selectedID = canvasState.selectedAnnotationID {
             setSelectedAnnotationIDs([selectedID], primaryID: selectedID)
         }
@@ -410,9 +473,14 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         let viewPoint = convert(event.locationInWindow, from: nil)
         hoverImagePoint = imagePoint(from: viewPoint)
 
-        if isPanning {
-            canvasState.panOffset.x += event.deltaX
-            canvasState.panOffset.y -= event.deltaY
+        if !canvasState.isInteracting { canvasState.isInteracting = true }
+        bypassSnapping = event.modifierFlags.contains(.control)
+        if let panAnchor {
+            fitViewportSize = nil
+            canvasState.panOffset = CGPoint(
+                x: panAnchor.offset.x + viewPoint.x - panAnchor.point.x,
+                y: panAnchor.offset.y + viewPoint.y - panAnchor.point.y
+            )
             updateInlineTextEditorFrameAndStyle()
             needsDisplay = true
             return
@@ -447,13 +515,16 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         let point = imagePoint(from: viewPoint)
         // A handle drag started from a drawing tool.
         if updateAnnotationInteractionIfNeeded(at: point) { return }
-        toolManager.mouseDragged(to: point, canvasState: canvasState)
+        toolManager.mouseDragged(to: alignedPoint(point), canvasState: canvasState)
         needsDisplay = true
     }
 
     override func mouseUp(with event: NSEvent) {
-        if isPanning {
-            isPanning = false
+        defer { finishGesture() }
+        bypassSnapping = event.modifierFlags.contains(.control)
+        if panAnchor != nil {
+            panAnchor = nil
+            (spaceHeld ? NSCursor.openHand : NSCursor.arrow).set()
             return
         }
 
@@ -506,10 +577,47 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         needsDisplay = true
     }
 
+    private func finishGesture() {
+        alignment = nil
+        guides = .init()
+        duplicatePreview.removeAll()
+        canvasState.isInteracting = false
+        canvasState.resizingFontSize = nil
+        needsDisplay = true
+    }
+
+    private func alignedPoint(_ point: CGPoint) -> CGPoint {
+        guard let alignment, !bypassSnapping else {
+            guides = .init()
+            return point
+        }
+        guides = alignment.snap(CGRect(origin: point, size: .zero), zoom: canvasState.zoomLevel)
+        return CGPoint(x: point.x + guides.offset.x, y: point.y + guides.offset.y)
+    }
+
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
         let viewPoint = convert(event.locationInWindow, from: nil)
         hoverImagePoint = imagePoint(from: viewPoint)
+        if let point = hoverImagePoint, !spaceHeld, !canvasState.controlsHidden,
+           inlineTextEditSession == nil,
+           toolManager.currentTool == .textSelect || toolManager.currentTool == .crop,
+           let selection = singleSelectionContext(), AnnotationGeometry.supportsResize(selection.annotation),
+           !(selection.annotation is any EndpointAnnotation),
+           let handle = resizeHandle(at: selection.localPoint(point), for: selection) {
+            let angle = atan2(handle.direction.y, handle.direction.x) + selection.rotation
+            let axis = (Int((angle / (.pi / 4)).rounded()) % 4 + 4) % 4
+            if #available(macOS 15, *) {
+                let positions: [NSCursor.FrameResizePosition] = [.right, .topRight, .top, .topLeft]
+                NSCursor.frameResize(position: positions[axis], directions: .all).set()
+            } else {
+                (axis == 0 ? NSCursor.resizeLeftRight : axis == 2 ? .resizeUpDown : .crosshair).set()
+            }
+            showingResizeCursor = true
+        } else if showingResizeCursor {
+            showingResizeCursor = false
+            (spaceHeld ? NSCursor.openHand : .arrow).set()
+        }
         // The rotation handle is the only canvas content that changes on
         // hover. Compare against what was actually drawn, even if AppKit
         // coalesced several mouse events before the next display pass.
@@ -523,13 +631,17 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         hoverImagePoint = nil
+        if showingResizeCursor {
+            showingResizeCursor = false
+            NSCursor.arrow.set()
+        }
         if drawnRotationHandle != nil { needsDisplay = true }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        guard toolManager.currentTool != .ocr else {
-            return nil
-        }
+        guard toolManager.currentTool != .ocr, toolManager.currentTool != .crop else { return nil }
+        canvasState.commitPendingEdits()
+        synchronizeAnnotationSelectionState()
 
         let viewPoint = convert(event.locationInWindow, from: nil)
         let point = imagePoint(from: viewPoint)
@@ -539,6 +651,7 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
             return nil
         }
 
+        toolManager.currentTool = .textSelect
         contextMenuAnnotationID = hitAnnotation.id
         if !selectedAnnotationIDs.contains(hitAnnotation.id) {
             setSelectedAnnotationIDs([hitAnnotation.id], primaryID: hitAnnotation.id)
@@ -546,16 +659,26 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         }
 
         let menu = NSMenu(title: "Annotation")
-        let bringToFront = NSMenuItem(
-            title: "Bring to Front",
-            action: #selector(bringContextMenuAnnotationToFront),
-            keyEquivalent: ""
-        )
-        bringToFront.target = self
-        if canvasState.annotations.last?.id == hitAnnotation.id {
-            bringToFront.isEnabled = false
+        func add(_ title: String, _ action: Selector) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
         }
-        menu.addItem(bringToFront)
+        if selectedAnnotationIDs.count == 1 {
+            if hitAnnotation is TextAnnotation {
+                add("Edit Text", #selector(editContextText))
+            }
+            if let arrow = hitAnnotation as? ArrowAnnotation {
+                add(arrow.stepNumber == nil ? "Add Step Number" : "Remove Step Number", #selector(toggleContextStep))
+            }
+            if hitAnnotation.type != .cover,
+               canvasState.annotations.last(where: { $0.type != .cover })?.id != hitAnnotation.id {
+                add("Bring to Front", #selector(bringContextMenuAnnotationToFront))
+            }
+        }
+        add("Duplicate", #selector(duplicateContextSelection))
+        menu.addItem(.separator())
+        add("Delete", #selector(deleteContextSelection))
         return menu
     }
 
@@ -565,6 +688,7 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
             let viewPoint = convert(event.locationInWindow, from: nil)
             zoom(by: 1 + delta, around: viewPoint)
         } else {
+            fitViewportSize = nil
             canvasState.panOffset.x += event.scrollingDeltaX
             canvasState.panOffset.y -= event.scrollingDeltaY
         }
@@ -580,8 +704,88 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
     }
 
     override func keyDown(with event: NSEvent) {
+        if toolManager.currentTool == .textSelect, !canvasState.isInteracting,
+           event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+            let distance: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
+            let delta: CGPoint
+            switch event.keyCode {
+            case 123: delta = CGPoint(x: -distance, y: 0)
+            case 124: delta = CGPoint(x: distance, y: 0)
+            case 125: delta = CGPoint(x: 0, y: -distance)
+            case 126: delta = CGPoint(x: 0, y: distance)
+            case 36, 76:
+                if canvasState.selectedAnnotations().count == 1,
+                   let text = canvasState.selectedAnnotation() as? TextAnnotation {
+                    beginInlineTextEditing(for: text)
+                    return
+                }
+                delta = .zero
+            default: delta = .zero
+            }
+            if delta != .zero, canvasState.nudgeSelection(by: delta) {
+                needsDisplay = true
+                return
+            }
+        }
+        if event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
+            switch event.keyCode {
+            case 49:
+                spaceHeld = true
+                if panAnchor == nil { NSCursor.openHand.set() }
+                return
+            case 48:
+                if !event.isARepeat { canvasState.controlsHidden.toggle() }
+                return
+            default:
+                if let key = event.charactersIgnoringModifiers?.uppercased(),
+                   let tool = ToolType.allCases.first(where: { $0.shortcutKey == key }) {
+                    if !canvasState.isInteracting && !isDragging && !canvasState.showCommands {
+                        if tool != .textSelect { setSelectedAnnotationIDs([], primaryID: nil) }
+                        toolManager.currentTool = tool
+                        syncCropModeState()
+                        needsDisplay = true
+                    }
+                    return
+                }
+            }
+        }
         if event.keyCode == 53 { // Escape
+            if let session = annotationEditSession {
+                if case .move(let originals, _) = session.mode {
+                    for mark in originals { replaceAnnotation(mark) }
+                } else {
+                    replaceAnnotation(session.originalAnnotation)
+                }
+                annotationEditSession = nil
+                finishGesture()
+                return
+            }
+            if isDragging {
+                toolManager.cancelDrawing(canvasState: canvasState)
+                isDragging = false
+                setSelectedAnnotationIDs([], primaryID: nil)
+                finishGesture()
+                return
+            }
+            if toolManager.currentTool != .textSelect, toolManager.currentTool != .ocr {
+                toolManager.currentTool = .textSelect
+                syncCropModeState()
+                setSelectedAnnotationIDs([], primaryID: nil)
+                needsDisplay = true
+                return
+            }
             if discardAreaSelectionIfPresent() {
+                needsDisplay = true
+                return
+            }
+            if toolManager.currentTool == .ocr {
+                toolManager.currentTool = .textSelect
+                syncTextSelectionState()
+                needsDisplay = true
+                return
+            }
+            if !selectedAnnotationIDs.isEmpty {
+                setSelectedAnnotationIDs([], primaryID: nil)
                 needsDisplay = true
                 return
             }
@@ -625,7 +829,7 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         }
 
         guard event.modifierFlags.contains(.command),
-              let characters = event.charactersIgnoringModifiers else {
+              let characters = event.charactersIgnoringModifiers?.lowercased() else {
             super.keyDown(with: event)
             return
         }
@@ -633,13 +837,25 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         let handled: Bool
         switch characters {
         case "=", "+":
-            zoom(by: 1.12, around: CGPoint(x: bounds.midX, y: bounds.midY))
+            changeZoom(.zoomIn)
             handled = true
         case "-", "_":
-            zoom(by: 1 / 1.12, around: CGPoint(x: bounds.midX, y: bounds.midY))
+            changeZoom(.zoomOut)
+            handled = true
+        case "1":
+            changeZoom(.zoomActual)
             handled = true
         case "0":
-            configureViewportToFit()
+            changeZoom(.zoomFit)
+            handled = true
+        case "k":
+            if !event.isARepeat { canvasState.showCommands.toggle() }
+            handled = true
+        case "d":
+            if !canvasState.isInteracting && toolManager.currentTool != .ocr {
+                canvasState.duplicateSelection()
+                synchronizeAnnotationSelectionState()
+            }
             handled = true
         case "z":
             if event.modifierFlags.contains(.shift) {
@@ -659,12 +875,17 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
             if toolManager.currentTool == .ocr {
                 selectAllRecognizedText()
                 handled = true
+            } else if toolManager.currentTool == .textSelect {
+                let marks = canvasState.annotations.filter { $0.isVisible && !($0 is CropAnnotation) }
+                setSelectedAnnotationIDs(Set(marks.map(\.id)), primaryID: marks.last?.id)
+                handled = true
             } else {
                 handled = false
             }
         case "c":
             if toolManager.currentTool == .ocr {
-                handled = copySelectedTextToPasteboard()
+                _ = copySelectedTextToPasteboard()
+                handled = true
             } else {
                 handled = false
             }
@@ -677,6 +898,41 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         } else {
             super.keyDown(with: event)
         }
+    }
+
+    override func keyUp(with event: NSEvent) {
+        if event.keyCode == 49, spaceHeld {
+            spaceHeld = false
+            if panAnchor == nil { NSCursor.arrow.set() }
+            return
+        }
+        super.keyUp(with: event)
+    }
+
+    override func resignFirstResponder() -> Bool {
+        if spaceHeld { NSCursor.arrow.set() }
+        spaceHeld = false
+        return super.resignFirstResponder()
+    }
+
+    @objc private func editContextText() {
+        if let text = canvasState.selectedAnnotation() as? TextAnnotation {
+            beginInlineTextEditing(for: text)
+        }
+    }
+
+    @objc private func toggleContextStep() { canvasState.toggleStep() }
+
+    @objc private func duplicateContextSelection() {
+        canvasState.duplicateSelection()
+        synchronizeAnnotationSelectionState()
+        needsDisplay = true
+    }
+
+    @objc private func deleteContextSelection() {
+        canvasState.removeAnnotations(ids: selectedAnnotationIDs)
+        setSelectedAnnotationIDs([], primaryID: nil)
+        needsDisplay = true
     }
 
     @objc private func bringContextMenuAnnotationToFront() {
@@ -701,34 +957,42 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
     }
 
     private func resetViewportIfImageChanged() {
-        let imageSize = CGSize(width: canvasState.imageWidth, height: canvasState.imageHeight)
-        if imageSize != viewportImageSize {
-            viewportImageSize = imageSize
+        if viewportPadding != canvasState.presentation.padding {
+            viewportPadding = canvasState.presentation.padding
+            hasInitializedViewport = false
+        }
+        if viewportImage !== canvasState.baseImage {
+            viewportImage = canvasState.baseImage
             hasInitializedViewport = false
             resetTextRecognitionState(cancelTask: true)
         }
     }
 
     private func configureInitialViewportIfNeeded() {
-        guard !hasInitializedViewport else { return }
+        // Hosting views can start at a provisional size. Refit on resize
+        // until manual zooming or panning takes over.
+        if hasInitializedViewport, fitViewportSize == nil || fitViewportSize == bounds.size { return }
         hasInitializedViewport = configureViewportToFit()
+    }
+
+    /// Long scrolling captures routinely fit below 10%. Use that same scale for
+    /// drawing, hit-testing, inline editing, and the lower limit of manual zoom.
+    private var fittedScale: CGFloat? {
+        let padding: CGFloat = 24
+        guard bounds.width > padding, bounds.height > padding else { return nil }
+        let width = CGFloat(canvasState.imageWidth) + viewportPadding * 2
+        let height = CGFloat(canvasState.imageHeight) + viewportPadding * 2
+        return min(1, (bounds.width - padding) / width, (bounds.height - padding) / height)
     }
 
     @discardableResult
     private func configureViewportToFit() -> Bool {
-        guard bounds.width > 0, bounds.height > 0 else { return false }
-        let imageWidth = CGFloat(canvasState.imageWidth)
-        let imageHeight = CGFloat(canvasState.imageHeight)
-        guard imageWidth > 0, imageHeight > 0 else { return false }
-
-        let padding: CGFloat = 24
-        let widthScale = max(0.1, (bounds.width - padding) / imageWidth)
-        let heightScale = max(0.1, (bounds.height - padding) / imageHeight)
-        let fitZoom = min(1.0, min(widthScale, heightScale))
+        guard let fitZoom = fittedScale else { return false }
+        fitViewportSize = bounds.size
         canvasState.zoomLevel = fitZoom
 
-        let renderedWidth = imageWidth * fitZoom
-        let renderedHeight = imageHeight * fitZoom
+        let renderedWidth = CGFloat(canvasState.imageWidth) * fitZoom
+        let renderedHeight = CGFloat(canvasState.imageHeight) * fitZoom
         canvasState.panOffset = CGPoint(
             x: (bounds.width - renderedWidth) / 2,
             y: (bounds.height - renderedHeight) / 2
@@ -736,10 +1000,24 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         return true
     }
 
+    func changeZoom(_ command: EditorCommand) {
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        switch command {
+        case .zoomFit: configureViewportToFit()
+        case .zoomActual: zoom(by: 1 / canvasState.zoomLevel, around: center)
+        case .zoomIn: zoom(by: 1.12, around: center)
+        case .zoomOut: zoom(by: 1 / 1.12, around: center)
+        default: return
+        }
+        needsDisplay = true
+    }
+
     private func zoom(by factor: CGFloat, around viewPoint: CGPoint) {
         let oldZoom = canvasState.zoomLevel
-        let newZoom = max(0.1, min(10.0, oldZoom * factor))
+        let minimum = min(0.1, oldZoom, fittedScale ?? oldZoom)
+        let newZoom = max(minimum, min(10.0, oldZoom * factor))
         guard newZoom != oldZoom else { return }
+        fitViewportSize = nil
 
         let scale = newZoom / oldZoom
         canvasState.zoomLevel = newZoom
@@ -751,18 +1029,27 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
 
     private func beginAnnotationInteraction(
         at point: CGPoint,
-        hitAnnotation: (any Annotation)? = nil
+        hitAnnotation: (any Annotation)? = nil,
+        duplicate: Bool = false
     ) -> Bool {
         synchronizeAnnotationSelectionState()
         let activeSelection = selectedAnnotationIDs
 
-        if let singleSelection = singleSelectionContext() {
-            if beginRotationInteractionIfNeeded(at: point, selection: singleSelection) {
-                return true
-            }
-            if beginResizeInteractionIfNeeded(at: point, selection: singleSelection) {
-                return true
-            }
+        if !duplicate, let selection = singleSelectionContext(),
+           selection.annotation is CropAnnotation || selection.annotation is any EndpointAnnotation,
+           beginResizeInteractionIfNeeded(at: point, selection: selection) {
+            return true
+        }
+
+        // A drag on the initial image or in the dimmed area draws a new
+        // crop. A mark under that area must never receive the drag.
+        if let crop = hitAnnotation as? CropAnnotation,
+           crop.rect == imageBounds() || !crop.rect.contains(point) {
+            annotationEditSession = AnnotationEditSession(
+                annotationID: crop.id, originalAnnotation: crop.duplicate(), originalFrame: crop.rect,
+                startPoint: clampedImagePoint(point), mode: .drawCrop
+            )
+            return true
         }
 
         guard let hitAnnotation = hitAnnotation ?? topmostAnnotation(at: point) else {
@@ -778,33 +1065,24 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
             setSelectedAnnotationIDs(moveIDs, primaryID: hitAnnotation.id)
         }
 
-        var originals: [UUID: any Annotation] = [:]
-        for annotationID in moveIDs {
-            if let annotation = annotation(with: annotationID) {
-                originals[annotationID] = annotation.duplicate()
-            }
-        }
-
-        guard !originals.isEmpty else {
+        let originals = canvasState.annotations.filter { moveIDs.contains($0.id) }.map { $0.duplicate() }
+        guard let primaryOriginal = originals.first(where: { $0.id == hitAnnotation.id }) else {
             annotationEditSession = nil
             return false
         }
-
-        let validSelection = Set(originals.keys)
-        setSelectedAnnotationIDs(validSelection, primaryID: hitAnnotation.id)
-
-        guard let primaryOriginal = originals[hitAnnotation.id] ?? originals.values.first else {
-            annotationEditSession = nil
-            return false
+        setSelectedAnnotationIDs(moveIDs, primaryID: hitAnnotation.id)
+        let frame = originals.reduce(CGRect.null) { $0.union(CanvasAlignment.frame(of: $1)) }
+        if !(primaryOriginal is CropAnnotation) {
+            alignment = CanvasAlignment(
+                bounds: imageBounds(), annotations: canvasState.annotations, excluding: duplicate ? [] : moveIDs
+            )
         }
-
-        let frame = AnnotationGeometry.editableFrame(for: primaryOriginal)
         annotationEditSession = AnnotationEditSession(
             annotationID: hitAnnotation.id,
             originalAnnotation: primaryOriginal,
             originalFrame: frame,
             startPoint: point,
-            mode: .move(originals)
+            mode: .move(originals, duplicate: duplicate)
         )
 
         return true
@@ -815,8 +1093,8 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
     private func beginHandleInteractionIfNeeded(at point: CGPoint) -> Bool {
         synchronizeAnnotationSelectionState()
         guard let selection = singleSelectionContext() else { return false }
-        return beginRotationInteractionIfNeeded(at: point, selection: selection)
-            || beginResizeInteractionIfNeeded(at: point, selection: selection)
+        return beginResizeInteractionIfNeeded(at: point, selection: selection)
+            || beginRotationInteractionIfNeeded(at: point, selection: selection)
     }
 
     @discardableResult
@@ -840,24 +1118,67 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         guard let session = annotationEditSession else { return }
 
         switch session.mode {
-        case .move(let originals):
-            let delta = CGPoint(x: point.x - session.startPoint.x, y: point.y - session.startPoint.y)
-            for original in originals.values {
+        case .move(let originals, let duplicate):
+            var delta = CGPoint(x: point.x - session.startPoint.x, y: point.y - session.startPoint.y)
+            if let alignment, !bypassSnapping, delta != .zero {
+                let frame = session.originalFrame.offsetBy(dx: delta.x, dy: delta.y)
+                guides = alignment.snap(frame, zoom: canvasState.zoomLevel)
+                delta.x += guides.offset.x
+                delta.y += guides.offset.y
+            } else {
+                guides = .init()
+            }
+            if session.originalAnnotation is CropAnnotation {
+                let frame = session.originalFrame
+                delta.x = min(imageBounds().maxX - frame.maxX, max(-frame.minX, delta.x))
+                delta.y = min(imageBounds().maxY - frame.maxY, max(-frame.minY, delta.y))
+            }
+            if duplicate {
+                duplicatePreview = delta == .zero ? [] : canvasState.copies(of: originals, offset: delta)
+                return
+            }
+            for original in originals {
                 let transformed = AnnotationGeometry.translated(original, by: delta)
                 applyTransformedAnnotation(transformed, preserving: original)
             }
+        case .drawCrop:
+            let end = clampedImagePoint(point)
+            let rect = CGRect(x: session.startPoint.x, y: session.startPoint.y,
+                              width: end.x - session.startPoint.x, height: end.y - session.startPoint.y).standardized
+            let usable = rect.width >= 2 && rect.height >= 2 && min(rect.width, rect.height) * canvasState.zoomLevel >= 3
+            let crop = CropAnnotation(id: session.annotationID, rect: usable ? rect : session.originalFrame)
+            applyTransformedAnnotation(crop, preserving: session.originalAnnotation)
+        case .endpoint(let start):
+            guard let line = session.originalAnnotation as? any EndpointAnnotation, canvasState.isInteracting else { return }
+            let anchor = start ? line.start : line.end
+            let target = alignedPoint(CGPoint(x: anchor.x + point.x - session.startPoint.x,
+                                              y: anchor.y + point.y - session.startPoint.y))
+            let updated = line.replacingEndpoints(start: start ? target : line.start, end: start ? line.end : target)
+            applyTransformedAnnotation(updated, preserving: line)
         case .resize(let handle, let rotation):
             // Resize in the shape's unrotated space, then shift the result so
             // the opposite edge/corner stays put on screen.
             let originalCenter = CGPoint(x: session.originalFrame.midX, y: session.originalFrame.midY)
-            let localPoint = rotation == 0
-                ? point
-                : AnnotationGeometry.rotate(point: point, around: originalCenter, by: -rotation)
+            // Preserve the grab offset. A click inside the larger hit target
+            // must not jump the handle to the pointer.
+            guard canvasState.isInteracting else { return }
+            let delta = CGPoint(x: point.x - session.startPoint.x, y: point.y - session.startPoint.y)
+            let localDelta = AnnotationGeometry.rotate(point: delta, around: .zero, by: -rotation)
+            if let text = session.originalAnnotation as? TextAnnotation {
+                let updated = text.resized(from: handle, localDelta: localDelta)
+                canvasState.resizingFontSize = updated.fontSize
+                applyTransformedAnnotation(updated, preserving: text)
+                return
+            }
+            let anchor = handle.point(in: session.originalFrame)
             var resizedRect = AnnotationGeometry.rectForResize(
                 handle: handle,
                 originalFrame: session.originalFrame,
-                currentPoint: localPoint
+                currentPoint: CGPoint(x: anchor.x + localDelta.x, y: anchor.y + localDelta.y)
             )
+            if session.originalAnnotation is CropAnnotation {
+                resizedRect = resizedRect.intersection(imageBounds())
+            }
             if rotation != 0 {
                 let localCenter = CGPoint(x: resizedRect.midX, y: resizedRect.midY)
                 let worldCenter = AnnotationGeometry.rotate(point: localCenter, around: originalCenter, by: rotation)
@@ -883,11 +1204,16 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         defer { annotationEditSession = nil }
 
         switch session.mode {
-        case .move(let originals):
+        case .move(let originals, let duplicate):
+            if duplicate {
+                canvasState.insertCopies(duplicatePreview)
+                synchronizeAnnotationSelectionState()
+                return
+            }
             // A multi-selection move is one undo step.
             var changes: [(old: any Annotation, new: any Annotation)] = []
-            for (annotationID, originalAnnotation) in originals {
-                guard let finalAnnotation = annotation(with: annotationID),
+            for originalAnnotation in originals {
+                guard let finalAnnotation = annotation(with: originalAnnotation.id),
                       !(finalAnnotation is CropAnnotation),
                       annotationGeometrySignature(originalAnnotation) != annotationGeometrySignature(finalAnnotation) else {
                     continue
@@ -896,8 +1222,14 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
             }
             canvasState.undoManager.recordModifications(changes, coalescingKey: nil, state: canvasState)
 
-        case .resize, .rotate:
+        case .drawCrop:
+            return
+        case .resize, .rotate, .endpoint:
             guard let finalAnnotation = annotation(with: session.annotationID) else { return }
+            if let text = finalAnnotation as? TextAnnotation, case .resize = session.mode,
+               text.fontSize != (session.originalAnnotation as? TextAnnotation)?.fontSize {
+                toolManager.fontSize = text.fontSize
+            }
             recordModifyIfGeometryChanged(from: session.originalAnnotation, to: finalAnnotation)
         }
     }
@@ -945,8 +1277,21 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         at point: CGPoint,
         selection: SingleSelectionContext
     ) -> Bool {
+        if let arrow = selection.annotation as? any EndpointAnnotation {
+            let fromStart = hypot(point.x - arrow.start.x, point.y - arrow.start.y)
+            let fromEnd = hypot(point.x - arrow.end.x, point.y - arrow.end.y)
+            let reach = 8 / canvasState.zoomLevel
+            let startReach = (arrow as? ArrowAnnotation)?.stepNumber == nil ? reach : max(16, reach)
+            guard fromStart <= startReach || fromEnd <= reach else { return false }
+            alignment = CanvasAlignment(bounds: imageBounds(), annotations: canvasState.annotations, excluding: [arrow.id])
+            annotationEditSession = AnnotationEditSession(
+                annotationID: arrow.id, originalAnnotation: arrow.duplicate(), originalFrame: selection.frame,
+                startPoint: point, mode: .endpoint(start: fromStart < fromEnd)
+            )
+            return true
+        }
         guard AnnotationGeometry.supportsResize(selection.annotation),
-              let handle = resizeHandle(at: selection.localPoint(point), for: selection.frame) else {
+              let handle = resizeHandle(at: selection.localPoint(point), for: selection) else {
             return false
         }
 
@@ -986,7 +1331,7 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
     }
 
     private func topmostAnnotation(at point: CGPoint) -> (any Annotation)? {
-        for annotation in canvasState.annotations.reversed() where annotation.isVisible {
+        for annotation in canvasState.renderOrder.reversed() where annotation.isVisible {
             if annotation.hitTest(point: point) {
                 return annotation
             }
@@ -998,27 +1343,13 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         guard !selectedAnnotationIDs.isEmpty || !canvasState.selectedAnnotationIDs.isEmpty
                 || canvasState.selectedAnnotationID != nil else { return }
         let validIDs = Set(canvasState.annotations.map(\.id))
-        if !canvasState.selectedAnnotationIDs.isEmpty {
-            selectedAnnotationIDs.formUnion(canvasState.selectedAnnotationIDs)
-        }
-        selectedAnnotationIDs = Set(selectedAnnotationIDs.filter { validIDs.contains($0) })
+        // Toolbar actions may replace a multi-selection outright (e.g. Duplicate).
+        selectedAnnotationIDs = canvasState.selectedAnnotationIDs.intersection(validIDs)
 
-        if let primaryID = canvasState.selectedAnnotationID {
-            if validIDs.contains(primaryID) {
-                if selectedAnnotationIDs.isEmpty {
-                    selectedAnnotationIDs = [primaryID]
-                } else if !selectedAnnotationIDs.contains(primaryID) {
-                    selectedAnnotationIDs.insert(primaryID)
-                }
-            } else {
-                canvasState.selectedAnnotationID = nil
-            }
-        } else if !selectedAnnotationIDs.isEmpty {
+        if let primaryID = canvasState.selectedAnnotationID, validIDs.contains(primaryID) {
+            selectedAnnotationIDs.insert(primaryID)
+        } else if canvasState.selectedAnnotationID != selectedAnnotationIDs.first {
             canvasState.selectedAnnotationID = selectedAnnotationIDs.first
-        }
-
-        if selectedAnnotationIDs.isEmpty {
-            canvasState.selectedAnnotationID = nil
         }
         if canvasState.selectedAnnotationIDs != selectedAnnotationIDs {
             canvasState.selectedAnnotationIDs = selectedAnnotationIDs
@@ -1071,7 +1402,7 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         ).intersection(imageBounds())
         annotationMarqueeRect = rect
 
-        let dragThreshold = max(2, 6 / max(canvasState.zoomLevel, 0.1))
+        let dragThreshold = max(2, 6 / canvasState.zoomLevel)
         guard rect.width > dragThreshold || rect.height > dragThreshold else { return }
 
         var ids = annotationMarqueeBaseSelection
@@ -1085,7 +1416,7 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         defer { clearAnnotationMarqueeSelection() }
 
         let rect = annotationMarqueeRect?.intersection(imageBounds()) ?? .zero
-        let dragThreshold = max(2, 6 / max(canvasState.zoomLevel, 0.1))
+        let dragThreshold = max(2, 6 / canvasState.zoomLevel)
 
         if rect.width <= dragThreshold && rect.height <= dragThreshold {
             if annotationMarqueeBaseSelection.isEmpty {
@@ -1118,7 +1449,7 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         guard normalizedRect.width > 0 || normalizedRect.height > 0 else { return [] }
         var ids: Set<UUID> = []
         for annotation in canvasState.annotations where annotation.isVisible {
-            let frame = AnnotationGeometry.editableFrame(for: annotation).standardized
+            let frame = CanvasAlignment.frame(of: annotation).standardized
             if frame.intersects(normalizedRect) {
                 ids.insert(annotation.id)
             }
@@ -1138,9 +1469,13 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         setSelectedAnnotationIDs([annotation.id], primaryID: annotation.id)
 
         let textField = InlineTextField(frame: inlineEditorFrame(for: annotation))
-        textField.stringValue = annotation.text
+        // A literal "Text" is valid content. Keep the hint out of the editor value.
+        textField.placeholderString = TextAnnotation.placeholderText
+        textField.stringValue = isNewlyCreated ? "" : annotation.text
         textField.delegate = self
         textField.font = displayFont(for: annotation)
+        // AppKit reuses the field editor for inspector controls. Leave its
+        // insertion point at the system color and tint only the label.
         textField.textColor = annotation.color
         textField.drawsBackground = false
         textField.backgroundColor = .clear
@@ -1168,7 +1503,6 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
             if let editor = textField.currentEditor() as? NSTextView {
                 editor.drawsBackground = false
                 editor.backgroundColor = .clear
-                editor.insertionPointColor = annotation.color
                 editor.selectAll(nil)
             } else {
                 textField.currentEditor()?.selectAll(nil)
@@ -1193,6 +1527,10 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         suppressInlineTextEndHandling = false
 
         textField.removeFromSuperview()
+        if toolManager.currentTool == .text {
+            toolManager.currentTool = .textSelect
+            isDragging = false
+        }
         defer { needsDisplay = true }
 
         guard let existing = annotation(with: session.annotationID) as? TextAnnotation else {
@@ -1200,13 +1538,7 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         }
 
         if session.isNewlyCreated {
-            // A freshly placed box that is cancelled, emptied, or left as the
-            // placeholder is abandoned rather than leaving "Text" in the image.
-            let isAbandoned = !commit
-                || !hasNonWhitespaceContent
-                || (normalizedText == TextAnnotation.placeholderText
-                    && existing.text == TextAnnotation.placeholderText)
-            if isAbandoned {
+            if !commit || !hasNonWhitespaceContent {
                 discardNewTextAnnotation(id: existing.id)
                 return
             }
@@ -1281,7 +1613,7 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
     }
 
     private func inlineEditorFrame(for annotation: TextAnnotation, liveText: String? = nil) -> CGRect {
-        let zoom = max(canvasState.zoomLevel, 0.1)
+        let zoom = canvasState.zoomLevel
         let sizingAnnotation: TextAnnotation
         if let liveText {
             sizingAnnotation = cloneTextAnnotation(annotation, text: liveText)
@@ -1300,27 +1632,28 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
     }
 
     private func displayFont(for annotation: TextAnnotation) -> NSFont {
-        let zoom = max(canvasState.zoomLevel, 0.1)
+        let zoom = canvasState.zoomLevel
         let pointSize = max(annotation.fontSize * zoom, 8)
-        return NSFont(name: annotation.fontName, size: pointSize) ?? NSFont.systemFont(ofSize: pointSize)
+        return annotation.font(at: pointSize)
     }
 
     private func cloneTextAnnotation(_ annotation: TextAnnotation, text: String? = nil) -> TextAnnotation {
-        let copy = TextAnnotation(
-            id: annotation.id,
-            position: annotation.position,
-            text: text ?? annotation.text,
-            fontName: annotation.fontName,
-            fontSize: annotation.fontSize,
-            color: annotation.color,
-            rotationDegrees: annotation.rotationDegrees
-        )
-        copy.isBold = annotation.isBold
-        copy.isItalic = annotation.isItalic
-        copy.hasBackground = annotation.hasBackground
-        copy.zOrder = annotation.zOrder
-        copy.isVisible = annotation.isVisible
+        let copy = annotation.copyText()
+        if let text { copy.text = text }
         return copy
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+        guard control === inlineTextEditSession?.textField else { return false }
+        if command == #selector(NSResponder.cancelOperation(_:)) {
+            finishInlineTextEditing(commit: false)
+            return true
+        }
+        if command == #selector(NSResponder.insertNewline(_:)) {
+            finishInlineTextEditing(commit: true)
+            return true
+        }
+        return false
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {
@@ -1386,7 +1719,7 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
             return "crop:\(crop.rect.debugDescription)"
         }
         if let text = annotation as? TextAnnotation {
-            return "text:\(text.position.debugDescription):rot:\(text.rotationDegrees)"
+            return "text:\(text.position.debugDescription):size:\(text.fontSize):rot:\(text.rotationDegrees)"
         }
         if let pencil = annotation as? PencilAnnotation {
             var hasher = Hasher()
@@ -1402,18 +1735,22 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         return "\(annotation.id):\(annotation.boundingRect.debugDescription)"
     }
 
-    private func resizeHandle(
-        at point: CGPoint,
-        for frame: CGRect
-    ) -> AnnotationResizeHandle? {
-        guard frame.width > 0, frame.height > 0 else { return nil }
-        let hitRects = handleRects(for: frame, includeExpandedHitArea: true)
-        for handle in AnnotationResizeHandle.allCases {
-            if let rect = hitRects[handle], rect.contains(point) {
-                return handle
+    private func resizeHandle(at point: CGPoint, for selection: SingleSelectionContext) -> AnnotationResizeHandle? {
+        let frame = selection.frame
+        let radius = 9 / canvasState.zoomLevel
+        // At low zoom, preserve a movable area in the middle of short labels.
+        let centerDistance = hypot(point.x - frame.midX, point.y - frame.midY)
+        var nearest = min(radius, centerDistance)
+        var result: AnnotationResizeHandle?
+        for handle in resizeHandles(for: selection) {
+            let center = handle.point(in: frame)
+            let distance = hypot(point.x - center.x, point.y - center.y)
+            if distance < nearest {
+                nearest = distance
+                result = handle
             }
         }
-        return nil
+        return result
     }
 
     private func drawAnnotationMarqueeOverlay(in context: CGContext) {
@@ -1423,7 +1760,7 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
             return
         }
 
-        let zoom = max(canvasState.zoomLevel, 0.1)
+        let zoom = canvasState.zoomLevel
         let accent = NSColor.controlAccentColor
         let strokeWidth = max(1 / zoom, 0.75)
 
@@ -1438,7 +1775,7 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
     }
 
     private func drawAnnotationSelectionOverlay(in context: CGContext) {
-        if isActivelyDrawingNewShape() {
+        if isActivelyDrawingNewShape() || !duplicatePreview.isEmpty || toolManager.currentTool == .counter {
             return
         }
 
@@ -1451,14 +1788,16 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
             return
         }
 
-        let zoom = max(canvasState.zoomLevel, 0.1)
-        let lineWidth = max(1 / zoom, 0.75)
+        let zoom = canvasState.zoomLevel
+        let lineWidth = 1 / zoom
         let accent = NSColor.controlAccentColor
 
         context.saveGState()
         context.setStrokeColor(accent.withAlphaComponent(0.95).cgColor)
         context.setLineWidth(lineWidth)
-        context.setLineDash(phase: 0, lengths: [6 / zoom, 4 / zoom])
+        if selectedIDs.count > 1 {
+            context.setLineDash(phase: 0, lengths: [6 / zoom, 4 / zoom])
+        }
         for annotationID in selectedIDs {
             guard let selectedAnnotation = annotation(with: annotationID) else { continue }
             drawSelectionFrame(for: selectedAnnotation, in: context)
@@ -1481,7 +1820,7 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
     private func isActivelyDrawingNewShape() -> Bool {
         guard isDragging else { return false }
         switch toolManager.currentTool {
-        case .arrow, .rectangle, .ellipse, .line, .pencil, .highlighter, .blur, .pixelate, .spotlight:
+        case .arrow, .rectangle, .ellipse, .line, .cover, .pencil, .highlighter, .blur, .pixelate, .spotlight:
             return true
         default:
             return false
@@ -1489,6 +1828,7 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
     }
 
     private func drawSelectionFrame(for annotation: any Annotation, in context: CGContext) {
+        if annotation is any EndpointAnnotation, selectedAnnotationIDs.count == 1 { return }
         if toolManager.currentTool == .crop, annotation is CropAnnotation {
             return
         }
@@ -1516,13 +1856,31 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         in context: CGContext
     ) {
         guard AnnotationGeometry.supportsResize(selection.annotation) else { return }
-        let handleRects = handleRects(for: selection.frame, includeExpandedHitArea: false)
-        for handle in AnnotationResizeHandle.allCases {
-            guard let handleRect = handleRects[handle] else { continue }
+        let handles: [CGRect]
+        if let arrow = selection.annotation as? any EndpointAnnotation {
+            let radius = 4 / zoom
+            // The step badge acts as the start handle. Keep its number legible.
+            let points = (arrow as? ArrowAnnotation)?.stepNumber == nil ? [arrow.start, arrow.end] : [arrow.end]
+            if (arrow as? ArrowAnnotation)?.stepNumber != nil {
+                context.setStrokeColor(accent.cgColor)
+                context.setLineWidth(1 / zoom)
+                context.strokeEllipse(in: CGRect(x: arrow.start.x - 16, y: arrow.start.y - 16, width: 32, height: 32))
+            }
+            handles = points.map {
+                CGRect(x: $0.x - radius, y: $0.y - radius, width: radius * 2, height: radius * 2)
+            }
+        } else {
+            let radius = 4 / zoom
+            handles = resizeHandles(for: selection).map { handle in
+                let center = handle.point(in: selection.frame)
+                return CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+            }
+        }
+        for handleRect in handles {
             context.setFillColor(NSColor.white.cgColor)
             context.fillEllipse(in: handleRect)
             context.setStrokeColor(accent.cgColor)
-            context.setLineWidth(max(0.8 / zoom, 0.5))
+            context.setLineWidth(1.25 / zoom)
             context.strokeEllipse(in: handleRect)
         }
     }
@@ -1579,6 +1937,7 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
             return RotationHandle(rect: rotationHandleRect(for: frame, corner: corner, includeExpandedHitArea: false), isHovering: true)
         }
 
+        if annotationEditSession != nil { return nil }
         if let hoveredRotationCorner = hoveredRotationHandleCorner(at: hoverPoint, for: frame) {
             return RotationHandle(
                 rect: rotationHandleRect(for: frame, corner: hoveredRotationCorner, includeExpandedHitArea: false),
@@ -1601,20 +1960,13 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         corner: AnnotationResizeHandle,
         includeExpandedHitArea: Bool
     ) -> CGRect {
-        let zoom = max(canvasState.zoomLevel, 0.1)
-        let visualSize = max(10 / zoom, 5)
-        let hitExpansion = includeExpandedHitArea ? max(4 / zoom, 2) : 0
+        let zoom = canvasState.zoomLevel
+        let visualSize = 12 / zoom
+        let hitExpansion = includeExpandedHitArea ? 3 / zoom : 0
         let size = visualSize + (hitExpansion * 2)
-        let offset = max(10 / zoom, 6)
-
-        guard let cornerMeta = cornerAnchorAndDirection(for: frame, corner: corner) else {
-            return .null
-        }
-
-        let center = CGPoint(
-            x: cornerMeta.anchor.x + (offset * cornerMeta.direction.x),
-            y: cornerMeta.anchor.y + (offset * cornerMeta.direction.y)
-        )
+        let offset = 16 / zoom
+        let anchor = corner.point(in: frame)
+        let center = CGPoint(x: anchor.x + offset * corner.direction.x, y: anchor.y + offset * corner.direction.y)
 
         return CGRect(
             x: center.x - size / 2,
@@ -1630,11 +1982,11 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         context: CGContext,
         isHovering: Bool
     ) {
-        let radius = max(min(rect.width, rect.height) * 0.26, 2.2 / max(zoom, 0.1))
+        let radius = max(min(rect.width, rect.height) * 0.26, 2.2 / zoom)
         let center = CGPoint(x: rect.midX, y: rect.midY)
         let startAngle = CGFloat.pi * 0.2
         let endAngle = CGFloat.pi * 1.5
-        let headLength = max(radius * 0.52, 1.8 / max(zoom, 0.1))
+        let headLength = max(radius * 0.52, 1.8 / zoom)
         let headAngle = CGFloat.pi / 5
         let tangentAngle = endAngle + (.pi / 2)
         let tip = CGPoint(
@@ -1654,7 +2006,7 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         context.setStrokeColor(
             NSColor.white.withAlphaComponent(isHovering ? 1.0 : 0.9).cgColor
         )
-        context.setLineWidth(max(0.85 / max(zoom, 0.1), 0.5))
+        context.setLineWidth(max(0.85 / zoom, 0.5))
         context.setLineCap(.round)
         context.addArc(center: center, radius: radius, startAngle: startAngle, endAngle: endAngle, clockwise: false)
         context.strokePath()
@@ -1669,8 +2021,8 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
 
     private func hoveredResizeCorner(at point: CGPoint?, for frame: CGRect) -> AnnotationResizeHandle? {
         guard let point else { return nil }
-        let zoom = max(canvasState.zoomLevel, 0.1)
-        let hoverSize = max(28 / zoom, 14)
+        let zoom = canvasState.zoomLevel
+        let hoverSize = 34 / zoom
         for corner in rotationHandleCorners {
             if cornerHoverRect(for: frame, corner: corner, size: hoverSize).contains(point) {
                 return corner
@@ -1699,67 +2051,22 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         return imagePoint(from: viewPoint)
     }
 
-    private func cornerAnchorAndDirection(
-        for frame: CGRect,
-        corner: AnnotationResizeHandle
-    ) -> (anchor: CGPoint, direction: CGPoint)? {
-        switch corner {
-        case .topLeft:
-            return (CGPoint(x: frame.minX, y: frame.maxY), CGPoint(x: -1, y: 1))
-        case .topRight:
-            return (CGPoint(x: frame.maxX, y: frame.maxY), CGPoint(x: 1, y: 1))
-        case .bottomRight:
-            return (CGPoint(x: frame.maxX, y: frame.minY), CGPoint(x: 1, y: -1))
-        case .bottomLeft:
-            return (CGPoint(x: frame.minX, y: frame.minY), CGPoint(x: -1, y: -1))
-        default:
-            return nil
-        }
-    }
-
     private func cornerHoverRect(
         for frame: CGRect,
         corner: AnnotationResizeHandle,
         size: CGFloat
     ) -> CGRect {
-        guard let meta = cornerAnchorAndDirection(for: frame, corner: corner) else {
-            return .null
-        }
-        return CGRect(
-            x: meta.anchor.x - size / 2,
-            y: meta.anchor.y - size / 2,
-            width: size,
-            height: size
-        )
+        let anchor = corner.point(in: frame)
+        return CGRect(x: anchor.x - size / 2, y: anchor.y - size / 2, width: size, height: size)
     }
 
-    private func handleRects(
-        for frame: CGRect,
-        includeExpandedHitArea: Bool
-    ) -> [AnnotationResizeHandle: CGRect] {
-        let zoom = max(canvasState.zoomLevel, 0.1)
-        let visualSize = max(7 / zoom, 4)
-        let hitExpansion = includeExpandedHitArea ? max(3 / zoom, 2) : 0
-        let size = visualSize + (hitExpansion * 2)
-
-        let centers: [AnnotationResizeHandle: CGPoint] = [
-            .topLeft: CGPoint(x: frame.minX, y: frame.maxY),
-            .top: CGPoint(x: frame.midX, y: frame.maxY),
-            .topRight: CGPoint(x: frame.maxX, y: frame.maxY),
-            .right: CGPoint(x: frame.maxX, y: frame.midY),
-            .bottomRight: CGPoint(x: frame.maxX, y: frame.minY),
-            .bottom: CGPoint(x: frame.midX, y: frame.minY),
-            .bottomLeft: CGPoint(x: frame.minX, y: frame.minY),
-            .left: CGPoint(x: frame.minX, y: frame.midY),
-        ]
-
-        return centers.mapValues { center in
-            CGRect(
-                x: center.x - size / 2,
-                y: center.y - size / 2,
-                width: size,
-                height: size
-            )
+    private func resizeHandles(for selection: SingleSelectionContext) -> [AnnotationResizeHandle] {
+        // A text label scales uniformly. Never suggest that it can be stretched.
+        if selection.annotation is TextAnnotation { return rotationHandleCorners }
+        return AnnotationResizeHandle.allCases.filter { handle in
+            if handle.isCorner { return true }
+            let length = handle.direction.x == 0 ? selection.frame.width : selection.frame.height
+            return length * canvasState.zoomLevel >= 32
         }
     }
 
@@ -1836,8 +2143,28 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         return crop
     }
 
-    private func activeCropPreviewRect() -> CGRect? {
-        canvasState.activeCropPixelRect()
+    private func drawCropOverlay(in context: CGContext, rect: CGRect, bounds: CGRect) {
+        let scale = canvasState.zoomLevel
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.addRect(bounds)
+        context.addRect(rect)
+        context.setFillColor(NSColor.black.withAlphaComponent(0.58).cgColor)
+        context.fillPath(using: .evenOdd)
+        context.setLineWidth(1 / scale)
+        context.setStrokeColor(NSColor.white.cgColor)
+        context.stroke(rect)
+        guard canvasState.isInteracting else { return }
+        context.setStrokeColor(NSColor.white.withAlphaComponent(0.5).cgColor)
+        for t in [CGFloat(1) / 3, CGFloat(2) / 3] {
+            let x = rect.minX + t * rect.width
+            let y = rect.minY + t * rect.height
+            context.move(to: CGPoint(x: x, y: rect.minY))
+            context.addLine(to: CGPoint(x: x, y: rect.maxY))
+            context.move(to: CGPoint(x: rect.minX, y: y))
+            context.addLine(to: CGPoint(x: rect.maxX, y: y))
+        }
+        context.strokePath()
     }
 
     private func syncTextSelectionState() {
@@ -1862,6 +2189,10 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         }
 
         guard isTextSelectionToolActive else { return }
+        if hasCompletedTextRecognition {
+            let count = recognizedTextBlocks.count
+            if canvasState.recognizedTextRegionCount != count { canvasState.recognizedTextRegionCount = count }
+        }
         beginTextRecognitionIfNeeded()
     }
 
@@ -1880,10 +2211,9 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
                 guard !Task.isCancelled else { return }
 
                 await MainActor.run {
-                    self.recognizedTextBlocks = blocks
-                    self.recognizedTextRectsByID = Dictionary(uniqueKeysWithValues: blocks.map { ($0.id, $0.imageRect) })
+                    self.allTextBlocks = blocks
                     self.selectedTextBlockIDs.removeAll()
-                    self.canvasState.recognizedTextRegionCount = blocks.count
+                    self.canvasState.recognizedTextRegionCount = self.recognizedTextBlocks.count
                     self.hasCompletedTextRecognition = true
                     self.nextTextRecognitionRetryDate = .distantPast
                     self.canvasState.isOCRProcessing = false
@@ -1894,8 +2224,7 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
                 guard !Task.isCancelled else { return }
 
                 await MainActor.run {
-                    self.recognizedTextBlocks = []
-                    self.recognizedTextRectsByID = [:]
+                    self.allTextBlocks = []
                     self.selectedTextBlockIDs.removeAll()
                     self.canvasState.recognizedTextRegionCount = 0
                     self.canvasState.isOCRProcessing = false
@@ -1918,8 +2247,7 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         finishInlineTextEditing(commit: false)
         hasCompletedTextRecognition = false
         nextTextRecognitionRetryDate = .distantPast
-        recognizedTextBlocks = []
-        recognizedTextRectsByID = [:]
+        allTextBlocks = []
         selectedTextBlockIDs.removeAll()
         clearTextSelection()
         annotationEditSession = nil
@@ -1983,7 +2311,7 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
 
         textSelectionRect = rect
 
-        let dragThreshold = max(2, 6 / max(canvasState.zoomLevel, 0.1))
+        let dragThreshold = max(2, 6 / canvasState.zoomLevel)
         if rect.width <= dragThreshold && rect.height <= dragThreshold {
             return
         }
@@ -1999,7 +2327,7 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         }
 
         let rect = textSelectionRect?.intersection(imageBounds()) ?? .zero
-        let dragThreshold = max(2, 6 / max(canvasState.zoomLevel, 0.1))
+        let dragThreshold = max(2, 6 / canvasState.zoomLevel)
 
         if rect.width <= dragThreshold && rect.height <= dragThreshold {
             selectedTextBlockIDs = selectBlocks(near: point)
@@ -2040,7 +2368,7 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
     }
 
     private func blocksNear(point: CGPoint) -> Set<UUID> {
-        let zoom = max(canvasState.zoomLevel, 0.1)
+        let zoom = canvasState.zoomLevel
         let hitPadding = max(8, 16 / zoom)
         let hitRect = CGRect(
             x: point.x - hitPadding,
@@ -2079,12 +2407,12 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         selectedTextBlockIDs = Set(recognizedTextBlocks.map(\.id))
     }
 
-    private func copySelectedTextToPasteboard() -> Bool {
+    func copySelectedTextToPasteboard(to pasteboard: NSPasteboard = .general) -> Bool {
         let text = selectedText()
         guard !text.isEmpty else { return false }
         return PasteboardHelper.copyText(
-            text,
-            showsConfirmation: true,
+            text, to: pasteboard,
+            showsConfirmation: pasteboard == .general,
             confirmationScreen: window?.screen
         )
     }
@@ -2101,7 +2429,7 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         context.saveGState()
         context.clip(to: imageRect)
 
-        let zoom = max(canvasState.zoomLevel, 0.1)
+        let zoom = canvasState.zoomLevel
         let lineWidth = max(0.5, 1 / zoom)
         let hasDragRect = (textSelectionRect?.width ?? 0) > 0 && (textSelectionRect?.height ?? 0) > 0
         var previewBlockIDs: Set<UUID> = []
@@ -2204,8 +2532,8 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
     private func mergedHighlightRects(for blockIDs: Set<UUID>) -> [CGRect] {
         guard !blockIDs.isEmpty else { return [] }
 
-        let rects = blockIDs
-            .compactMap { recognizedTextRectsByID[$0] }
+        let rects = recognizedTextBlocks
+            .compactMap { blockIDs.contains($0.id) ? $0.imageRect : nil }
             .sorted {
                 let yDelta = $0.midY - $1.midY
                 if abs(yDelta) > 2 { return yDelta > 0 }

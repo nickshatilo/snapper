@@ -12,6 +12,7 @@ final class ToolManager {
         }
     }
     var strokeWidth: CGFloat = 3.0
+    var highlighterWidth: CGFloat = 20
     var fillColor: NSColor? = nil
     var fillOpacity: CGFloat = 0.3 {
         didSet {
@@ -38,8 +39,10 @@ final class ToolManager {
     /// Next counter number, derived from the counters currently on the canvas
     /// so undo/delete of a counter is reflected in the next one placed.
     static func nextCounterValue(in annotations: [any Annotation]) -> Int {
-        let existingMax = annotations.compactMap { ($0 as? CounterAnnotation)?.value }.max() ?? 0
-        return existingMax + 1
+        annotations.reduce(0) { highest, item in
+            let value = (item as? CounterAnnotation)?.value ?? (item as? ArrowAnnotation)?.stepNumber ?? 0
+            return max(highest, value)
+        } + 1
     }
 
     func mouseDown(at point: NSPoint, canvasState: CanvasState) {
@@ -66,15 +69,12 @@ final class ToolManager {
             canvasState.selectedAnnotationID = annotation.id
             canvasState.selectedAnnotationIDs = [annotation.id]
         case .counter:
-            let annotation = CounterAnnotation(
-                position: point,
-                value: Self.nextCounterValue(in: canvasState.annotations),
-                style: counterStyle,
-                color: strokeColor
+            // A click places a badge. Dragging turns the same gesture into a leader arrow.
+            activeAnnotation = CounterAnnotation(
+                position: point, value: Self.nextCounterValue(in: canvasState.annotations),
+                style: counterStyle, color: strokeColor
             )
-            canvasState.addAnnotation(annotation)
-            canvasState.selectedAnnotationID = annotation.id
-            canvasState.selectedAnnotationIDs = [annotation.id]
+            if let activeAnnotation { canvasState.annotations.append(activeAnnotation) }
         default:
             break
         }
@@ -105,6 +105,18 @@ final class ToolManager {
                 strokeWidth: strokeWidth,
                 style: arrowStyle
             )
+        case .counter:
+            let number = Self.nextCounterValue(in: canvasState.annotations)
+            if hypot(start.x - point.x, start.y - point.y) * canvasState.zoomLevel < 6 {
+                annotation = CounterAnnotation(position: start, value: number, style: counterStyle, color: strokeColor)
+            } else {
+                annotation = ArrowAnnotation(start: start, end: point, color: strokeColor,
+                                             strokeWidth: strokeWidth, style: arrowStyle, stepNumber: number)
+            }
+        case .cover:
+            let rect = CGRect(x: start.x, y: start.y, width: point.x - start.x, height: point.y - start.y)
+            annotation = RectangleAnnotation(rect: rect.standardized, strokeColor: .black,
+                                             fillColor: .black, strokeWidth: 0, isCover: true)
         case .rectangle:
             let rect = CGRect(
                 x: min(start.x, point.x),
@@ -152,7 +164,7 @@ final class ToolManager {
                 start: start,
                 end: point,
                 color: strokeColor,
-                strokeWidth: max(strokeWidth * 4, 20)
+                strokeWidth: highlighterWidth
             )
         case .blur:
             let rect = CGRect(
@@ -197,6 +209,16 @@ final class ToolManager {
             canvasState.annotations.append(annotation)
             canvasState.selectedAnnotationID = annotation.id
         }
+    }
+
+    /// Escape abandons the provisional mark without touching undo or redo.
+    func cancelDrawing(canvasState: CanvasState) {
+        if let activeAnnotation {
+            canvasState.annotations.removeAll { $0.id == activeAnnotation.id }
+        }
+        activeAnnotation = nil
+        dragStartPoint = nil
+        pencilPoints = []
     }
 
     @discardableResult

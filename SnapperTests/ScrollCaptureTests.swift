@@ -91,11 +91,9 @@ final class ScrollCaptureTests: XCTestCase {
         }
     }
 
-    // MARK: - Full-resolution refinement
+    // MARK: - Source row precision
 
-    func testScrollMotionEstimatorRefinesShiftBelowDownscaleFactor() {
-        // 1440 px wide -> 360 px working width: a 4x downscale. 61 is not a
-        // multiple of 4, so only full-resolution refinement can recover it.
+    func testScrollMotionEstimatorPreservesOddRetinaShift() {
         let base = makeTexturedImage(width: 1440, height: 961)
         let previous = crop(base, x: 0, y: 0, width: 1440, height: 900)
         let current = crop(base, x: 0, y: 61, width: 1440, height: 900)
@@ -192,6 +190,52 @@ final class ScrollCaptureTests: XCTestCase {
         // ...and the footer appears exactly once, at the bottom.
         let footerRows = rgbaRows(of: frames[2]).suffix(footerHeight)
         XCTAssertEqual(Array(compositeRows[bodyHeight...]), Array(footerRows))
+    }
+
+    func testScrollStitcherPreservesSmallFinalShiftAndCapRemainder() {
+        let base = makeTexturedImage(width: 300, height: 320)
+        let first = crop(base, x: 0, y: 0, width: 300, height: 240)
+        let second = crop(base, x: 0, y: 60, width: 300, height: 240)
+        let last = crop(base, x: 0, y: 62, width: 300, height: 240)
+        for limit in [302, 301] {
+            let stitcher = ScrollStitcher(initialImage: first, maxHeight: limit)
+            XCTAssertTrue(stitcher.append(frame: second, verticalShift: 60))
+            XCTAssertTrue(stitcher.append(frame: last, verticalShift: 2))
+            XCTAssertEqual(stitcher.currentHeight, limit)
+            XCTAssertTrue(stitcher.reachedMaxHeight)
+        }
+    }
+
+    func testRepeatedRowsDoNotFabricateAShorterShift() {
+        let page = makeTexturedImage(width: 320, height: 480)
+        let tile = crop(page, x: 0, y: 0, width: 320, height: 40)
+        let bitmap = EditorFixTests.Bitmap(width: 320, height: 480)
+        for y in stride(from: 0, to: 480, by: 40) {
+            bitmap.context.draw(tile, in: CGRect(x: 0, y: y, width: 320, height: 40))
+        }
+        let base = bitmap.image()
+        let previous = crop(base, x: 0, y: 0, width: 320, height: 360)
+        let current = crop(base, x: 0, y: 95, width: 320, height: 360)
+        guard case .ambiguous = ScrollMotionEstimator().analyze(previous: previous, current: current) else {
+            return XCTFail("Equally good offsets must be rejected instead of losing rows.")
+        }
+    }
+
+    func testSparseTextOnRetinaDocuments() {
+        let width = 1440, height = 900
+        let paper = EditorFixTests.Bitmap(width: width, height: height + 400)
+        paper.fill(CGRect(x: 0, y: 0, width: width, height: height + 400), r: 1, g: 1, b: 1)
+        for i in 0..<20 {
+            TextAnnotation(position: CGPoint(x: 195, y: 65 * i), text: "Account \(i * 197 + 31) · document \(i)",
+                           fontName: "Helvetica", fontSize: 20, color: .black).render(in: paper.context)
+        }
+        let base = paper.image()
+        let first = crop(base, x: 0, y: 0, width: width, height: height)
+        for shift in [1, 2, 75, 120, 213, 271] {
+            let next = crop(base, x: 0, y: shift, width: width, height: height)
+            let result = ScrollMotionEstimator().estimate(previous: first, current: next)
+            XCTAssertEqual(result?.verticalShift, shift, "Sparse rows, shift \(shift)")
+        }
     }
 
     // MARK: - Helpers
@@ -310,5 +354,17 @@ final class ScrollCaptureTests: XCTestCase {
 
     private func crop(_ image: CGImage, x: Int, y: Int, width: Int, height: Int) -> CGImage {
         image.cropping(to: CGRect(x: x, y: y, width: width, height: height))!
+    }
+}
+
+extension ScrollCaptureTests {
+    func testFinishedStreamRejectsLateFrames() async {
+        let store = ScrollFrameStore()
+        let frame = makeSolidImage(width: 8, height: 8, gray: 0)
+        await store.store(ScrollCapturedFrame(sequence: 1, image: frame))
+        await store.finish()
+        await store.store(ScrollCapturedFrame(sequence: 2, image: frame))
+        let next = await store.waitForNextFrame(after: 0, timeout: 1)
+        XCTAssertNil(next)
     }
 }

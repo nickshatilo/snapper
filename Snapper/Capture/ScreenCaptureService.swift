@@ -91,7 +91,7 @@ final class ScreenCaptureService {
     func captureAllDisplays(retinaScale: Bool = true) async throws -> MultiDisplayCapture {
         try ensureScreenCapturePermission()
         let content = try await fetchShareableContent()
-        return try await captureAllDisplays(in: content, retinaScale: retinaScale)
+        return try await captureDisplays(content.displays, in: content, retinaScale: retinaScale)
     }
 
     struct WindowCapture {
@@ -138,12 +138,13 @@ final class ScreenCaptureService {
         try ensureScreenCapturePermission()
         let content = try await fetchShareableContent()
         let intersectingDisplays = content.displays.filter {
-            displayRect($0).intersects(rect)
+            !displayRect($0).intersection(rect).isEmpty
         }
 
         if intersectingDisplays.count > 1 {
-            let multiDisplay = try await captureAllDisplays(in: content, retinaScale: retinaScale)
-            return try crop(rect: rect, from: multiDisplay.image, sourceRect: multiDisplay.sourceRect, scale: multiDisplay.scale)
+            return try await captureDisplays(
+                intersectingDisplays, in: content, retinaScale: retinaScale, selection: rect
+            ).image
         }
 
         let context = try await prepareRectCapture(for: rect, content: content, retinaScale: retinaScale)
@@ -238,19 +239,21 @@ final class ScreenCaptureService {
             ?? content.displays.first
     }
 
-    private func captureAllDisplays(
+    private func captureDisplays(
+        _ displays: [SCDisplay],
         in content: SCShareableContent,
-        retinaScale: Bool
+        retinaScale: Bool,
+        selection: CGRect? = nil
     ) async throws -> MultiDisplayCapture {
-        guard !content.displays.isEmpty else {
+        guard !displays.isEmpty else {
             throw CaptureError.noDisplay
         }
 
         let excludedWindows = ownOverlayWindows(in: content)
         var capturedDisplays: [DisplayCapture] = []
-        capturedDisplays.reserveCapacity(content.displays.count)
+        capturedDisplays.reserveCapacity(displays.count)
 
-        for display in content.displays {
+        for display in displays {
             let frame = displayRect(display)
             let scale = retinaScale ? displayScaleFactor(for: display) : 1.0
             let filter = SCContentFilter(display: display, excludingWindows: excludedWindows)
@@ -267,14 +270,20 @@ final class ScreenCaptureService {
             capturedDisplays.append(DisplayCapture(frame: frame, scale: scale, image: image))
         }
 
-        return try Self.composeDisplays(capturedDisplays)
+        return try Self.composeDisplays(capturedDisplays, selection: selection)
     }
 
     /// Composes ScreenCaptureKit display images into one image whose pixel
     /// coordinates use the same top-left convention as the display frames.
     /// The bitmap context itself remains in native Quartz bottom-left space so
     /// drawing a CGImage does not mirror its contents vertically.
-    static func composeDisplays(_ capturedDisplays: [DisplayCapture]) throws -> MultiDisplayCapture {
+    static func composeDisplays(
+        _ captures: [DisplayCapture],
+        selection: CGRect? = nil
+    ) throws -> MultiDisplayCapture {
+        let capturedDisplays = selection.map { rect in
+            captures.filter { !$0.frame.intersection(rect).isEmpty }
+        } ?? captures
         guard !capturedDisplays.isEmpty else {
             throw CaptureError.noDisplay
         }
@@ -283,7 +292,8 @@ final class ScreenCaptureService {
         let canvasScale = max(1.0, capturedDisplays.map(\.scale).max() ?? 1.0)
         guard let composed = composeDisplays(
             capturedDisplays.map { (frame: $0.frame, image: $0.image) },
-            canvasScale: canvasScale
+            canvasScale: canvasScale,
+            selection: selection
         ) else {
             throw CaptureError.cropFailed
         }
@@ -300,10 +310,13 @@ final class ScreenCaptureService {
     /// matching what `crop()` expects. Display frames are CG global points.
     static func composeDisplays(
         _ displays: [(frame: CGRect, image: CGImage)],
-        canvasScale: CGFloat
+        canvasScale: CGFloat,
+        selection: CGRect? = nil
     ) -> (image: CGImage, unionRect: CGRect)? {
         guard !displays.isEmpty else { return nil }
-        let unionRect = displays
+        // Clip at draw time so a small cross-display selection never allocates
+        // a full desktop-sized Retina canvas just to crop it again.
+        let unionRect = selection ?? displays
             .map(\.frame)
             .reduce(CGRect.null) { partial, frame in
                 partial.union(frame)
@@ -313,7 +326,7 @@ final class ScreenCaptureService {
 
         // A single display at the requested resolution already is the canvas.
         // Keep the original pixels and profile without allocating a second frame.
-        if displays.count == 1, let display = displays.first,
+        if displays.count == 1, let display = displays.first, display.frame == unionRect,
            display.image.width == canvasWidth, display.image.height == canvasHeight {
             return (display.image, unionRect)
         }

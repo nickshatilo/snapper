@@ -18,6 +18,33 @@ extension Annotation {
     }
 }
 
+/// Line-like marks have two real handles, including when perfectly horizontal
+/// or vertical. Remapping a zero-width bounding box can't change its angle.
+protocol EndpointAnnotation: Annotation {
+    var start: CGPoint { get }
+    var end: CGPoint { get }
+    func replacingEndpoints(start: CGPoint, end: CGPoint) -> any Annotation
+}
+
+extension ArrowAnnotation: EndpointAnnotation {
+    func replacingEndpoints(start: CGPoint, end: CGPoint) -> any Annotation {
+        ArrowAnnotation(id: id, start: start, end: end, color: color,
+                        strokeWidth: strokeWidth, style: style, stepNumber: stepNumber)
+    }
+}
+
+extension LineAnnotation: EndpointAnnotation {
+    func replacingEndpoints(start: CGPoint, end: CGPoint) -> any Annotation {
+        LineAnnotation(id: id, start: start, end: end, color: color, strokeWidth: strokeWidth, isDashed: isDashed)
+    }
+}
+
+extension HighlighterAnnotation: EndpointAnnotation {
+    func replacingEndpoints(start: CGPoint, end: CGPoint) -> any Annotation {
+        HighlighterAnnotation(id: id, start: start, end: end, color: color, strokeWidth: strokeWidth)
+    }
+}
+
 enum AnnotationResizeHandle: CaseIterable {
     case topLeft
     case top
@@ -27,6 +54,26 @@ enum AnnotationResizeHandle: CaseIterable {
     case bottom
     case bottomLeft
     case left
+
+    var direction: CGPoint {
+        switch self {
+        case .topLeft: return CGPoint(x: -1, y: 1)
+        case .top: return CGPoint(x: 0, y: 1)
+        case .topRight: return CGPoint(x: 1, y: 1)
+        case .right: return CGPoint(x: 1, y: 0)
+        case .bottomRight: return CGPoint(x: 1, y: -1)
+        case .bottom: return CGPoint(x: 0, y: -1)
+        case .bottomLeft: return CGPoint(x: -1, y: -1)
+        case .left: return CGPoint(x: -1, y: 0)
+        }
+    }
+
+    var isCorner: Bool { direction.x != 0 && direction.y != 0 }
+
+    func point(in frame: CGRect) -> CGPoint {
+        CGPoint(x: frame.midX + direction.x * frame.width / 2,
+                y: frame.midY + direction.y * frame.height / 2)
+    }
 }
 
 enum AnnotationGeometry {
@@ -129,7 +176,7 @@ enum AnnotationGeometry {
         switch annotation {
         case is RectangleAnnotation, is EllipseAnnotation, is BlurAnnotation, is PixelateAnnotation,
              is SpotlightAnnotation, is CropAnnotation, is LineAnnotation, is ArrowAnnotation,
-             is HighlighterAnnotation, is PencilAnnotation:
+             is HighlighterAnnotation, is PencilAnnotation, is TextAnnotation:
             return true
         default:
             return false
@@ -137,7 +184,7 @@ enum AnnotationGeometry {
     }
 
     static func supportsRotation(_ annotation: any Annotation) -> Bool {
-        annotation is RectangleAnnotation
+        (annotation as? RectangleAnnotation)?.isCover == false
             || annotation is EllipseAnnotation
             || annotation is TextAnnotation
             || annotation is PencilAnnotation
@@ -157,21 +204,28 @@ enum AnnotationGeometry {
         return 0
     }
 
-    static func translated(_ annotation: any Annotation, by delta: CGPoint) -> (any Annotation)? {
+    static func translated(
+        _ annotation: any Annotation,
+        by delta: CGPoint,
+        newID: UUID? = nil,
+        newStep: Int? = nil
+    ) -> (any Annotation)? {
+        let id = newID ?? annotation.id
         if let rectangle = annotation as? RectangleAnnotation {
             return RectangleAnnotation(
-                id: rectangle.id,
+                id: id,
                 rect: rectangle.rect.offsetBy(dx: delta.x, dy: delta.y),
                 strokeColor: rectangle.strokeColor,
                 fillColor: rectangle.fillColor,
                 strokeWidth: rectangle.strokeWidth,
                 cornerRadius: rectangle.cornerRadius,
-                rotationDegrees: rectangle.rotationDegrees
+                rotationDegrees: rectangle.rotationDegrees,
+                isCover: rectangle.isCover
             )
         }
         if let ellipse = annotation as? EllipseAnnotation {
             return EllipseAnnotation(
-                id: ellipse.id,
+                id: id,
                 rect: ellipse.rect.offsetBy(dx: delta.x, dy: delta.y),
                 strokeColor: ellipse.strokeColor,
                 fillColor: ellipse.fillColor,
@@ -181,7 +235,7 @@ enum AnnotationGeometry {
         }
         if let line = annotation as? LineAnnotation {
             return LineAnnotation(
-                id: line.id,
+                id: id,
                 start: line.start.offsetBy(dx: delta.x, dy: delta.y),
                 end: line.end.offsetBy(dx: delta.x, dy: delta.y),
                 color: line.color,
@@ -191,17 +245,18 @@ enum AnnotationGeometry {
         }
         if let arrow = annotation as? ArrowAnnotation {
             return ArrowAnnotation(
-                id: arrow.id,
+                id: id,
                 start: arrow.start.offsetBy(dx: delta.x, dy: delta.y),
                 end: arrow.end.offsetBy(dx: delta.x, dy: delta.y),
                 color: arrow.color,
                 strokeWidth: arrow.strokeWidth,
-                style: arrow.style
+                style: arrow.style,
+                stepNumber: newStep ?? arrow.stepNumber
             )
         }
         if let highlighter = annotation as? HighlighterAnnotation {
             return HighlighterAnnotation(
-                id: highlighter.id,
+                id: id,
                 start: highlighter.start.offsetBy(dx: delta.x, dy: delta.y),
                 end: highlighter.end.offsetBy(dx: delta.x, dy: delta.y),
                 color: highlighter.color,
@@ -210,7 +265,7 @@ enum AnnotationGeometry {
         }
         if let text = annotation as? TextAnnotation {
             let copy = TextAnnotation(
-                id: text.id,
+                id: id,
                 position: text.position.offsetBy(dx: delta.x, dy: delta.y),
                 text: text.text,
                 fontName: text.fontName,
@@ -225,7 +280,7 @@ enum AnnotationGeometry {
         }
         if let blur = annotation as? BlurAnnotation {
             return BlurAnnotation(
-                id: blur.id,
+                id: id,
                 rect: blur.rect.offsetBy(dx: delta.x, dy: delta.y),
                 intensity: blur.intensity,
                 sourceImage: blur.sourceImage
@@ -233,7 +288,7 @@ enum AnnotationGeometry {
         }
         if let pixelate = annotation as? PixelateAnnotation {
             return PixelateAnnotation(
-                id: pixelate.id,
+                id: id,
                 rect: pixelate.rect.offsetBy(dx: delta.x, dy: delta.y),
                 blockSize: pixelate.blockSize,
                 sourceImage: pixelate.sourceImage
@@ -241,30 +296,30 @@ enum AnnotationGeometry {
         }
         if let spotlight = annotation as? SpotlightAnnotation {
             return SpotlightAnnotation(
-                id: spotlight.id,
+                id: id,
                 rect: spotlight.rect.offsetBy(dx: delta.x, dy: delta.y),
                 dimOpacity: spotlight.dimOpacity
             )
         }
         if let counter = annotation as? CounterAnnotation {
             return CounterAnnotation(
-                id: counter.id,
+                id: id,
                 position: counter.position.offsetBy(dx: delta.x, dy: delta.y),
-                value: counter.value,
+                value: newStep ?? counter.value,
                 style: counter.style,
                 color: counter.color
             )
         }
         if let crop = annotation as? CropAnnotation {
             return CropAnnotation(
-                id: crop.id,
+                id: id,
                 rect: crop.rect.offsetBy(dx: delta.x, dy: delta.y)
             )
         }
         if let pencil = annotation as? PencilAnnotation {
             let movedPoints = pencil.points.map { $0.offsetBy(dx: delta.x, dy: delta.y) }
             return PencilAnnotation(
-                id: pencil.id,
+                id: id,
                 points: movedPoints,
                 color: pencil.color,
                 strokeWidth: pencil.strokeWidth
@@ -292,7 +347,8 @@ enum AnnotationGeometry {
                 fillColor: rectangle.fillColor,
                 strokeWidth: rectangle.strokeWidth,
                 cornerRadius: rectangle.cornerRadius,
-                rotationDegrees: rectangle.rotationDegrees
+                rotationDegrees: rectangle.rotationDegrees,
+                isCover: rectangle.isCover
             )
         }
         if let ellipse = annotation as? EllipseAnnotation {
@@ -332,35 +388,6 @@ enum AnnotationGeometry {
             return CropAnnotation(id: crop.id, rect: frame)
         }
 
-        if let line = annotation as? LineAnnotation {
-            return LineAnnotation(
-                id: line.id,
-                start: remap(point: line.start, from: originalFrame, to: frame),
-                end: remap(point: line.end, from: originalFrame, to: frame),
-                color: line.color,
-                strokeWidth: line.strokeWidth,
-                isDashed: line.isDashed
-            )
-        }
-        if let arrow = annotation as? ArrowAnnotation {
-            return ArrowAnnotation(
-                id: arrow.id,
-                start: remap(point: arrow.start, from: originalFrame, to: frame),
-                end: remap(point: arrow.end, from: originalFrame, to: frame),
-                color: arrow.color,
-                strokeWidth: arrow.strokeWidth,
-                style: arrow.style
-            )
-        }
-        if let highlighter = annotation as? HighlighterAnnotation {
-            return HighlighterAnnotation(
-                id: highlighter.id,
-                start: remap(point: highlighter.start, from: originalFrame, to: frame),
-                end: remap(point: highlighter.end, from: originalFrame, to: frame),
-                color: highlighter.color,
-                strokeWidth: highlighter.strokeWidth
-            )
-        }
         if let pencil = annotation as? PencilAnnotation {
             let remappedPoints = pencil.points.map { remap(point: $0, from: originalFrame, to: frame) }
             return PencilAnnotation(
@@ -383,7 +410,8 @@ enum AnnotationGeometry {
                 fillColor: rectangle.fillColor,
                 strokeWidth: rectangle.strokeWidth,
                 cornerRadius: rectangle.cornerRadius,
-                rotationDegrees: rotationDegrees
+                rotationDegrees: rotationDegrees,
+                isCover: rectangle.isCover
             )
         }
         if let ellipse = annotation as? EllipseAnnotation {
@@ -445,35 +473,12 @@ enum AnnotationGeometry {
         originalFrame: CGRect,
         currentPoint: CGPoint
     ) -> CGRect {
-        var minX = originalFrame.minX
-        var maxX = originalFrame.maxX
-        var minY = originalFrame.minY
-        var maxY = originalFrame.maxY
-
-        switch handle {
-        case .topLeft:
-            minX = currentPoint.x
-            maxY = currentPoint.y
-        case .top:
-            maxY = currentPoint.y
-        case .topRight:
-            maxX = currentPoint.x
-            maxY = currentPoint.y
-        case .right:
-            maxX = currentPoint.x
-        case .bottomRight:
-            maxX = currentPoint.x
-            minY = currentPoint.y
-        case .bottom:
-            minY = currentPoint.y
-        case .bottomLeft:
-            minX = currentPoint.x
-            minY = currentPoint.y
-        case .left:
-            minX = currentPoint.x
-        }
-
-        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY).standardized
+        let d = handle.direction
+        let minX = d.x < 0 ? min(currentPoint.x, originalFrame.maxX - minResizeDimension) : originalFrame.minX
+        let maxX = d.x > 0 ? max(currentPoint.x, originalFrame.minX + minResizeDimension) : originalFrame.maxX
+        let minY = d.y < 0 ? min(currentPoint.y, originalFrame.maxY - minResizeDimension) : originalFrame.minY
+        let maxY = d.y > 0 ? max(currentPoint.y, originalFrame.minY + minResizeDimension) : originalFrame.maxY
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
     private static func normalizedLineFrame(start: CGPoint, end: CGPoint) -> CGRect {

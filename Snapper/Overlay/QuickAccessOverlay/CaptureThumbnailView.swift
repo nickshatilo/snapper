@@ -23,7 +23,7 @@ struct CaptureThumbnailView: View {
                 .shadow(color: Color.black.opacity(0.25), radius: 6, y: 2)
                 .contentShape(RoundedRectangle(cornerRadius: 10))
                 .onTapGesture {
-                    openInEditorAndDismiss()
+                    manager.openInEditor(capture)
                 }
 
             if isHovering {
@@ -85,16 +85,17 @@ struct CaptureThumbnailView: View {
                 }
             }
             OverlayIconButton(icon: "pencil", tooltip: "Edit") {
-                openInEditorAndDismiss()
+                manager.openInEditor(capture)
             }
             OverlayIconButton(icon: "trash", tooltip: capture.savedURL == nil ? "Discard capture" : "Move to Trash") {
-                if let url = capture.savedURL, FileManager.default.fileExists(atPath: url.path) {
-                    do {
-                        try FileManager.default.trashItem(at: url, resultingItemURL: nil)
-                    } catch {
-                        PasteboardHelper.showStatus("Couldn’t move to Trash", systemImage: "exclamationmark.triangle", on: manager.screen)
-                        return
-                    }
+                do {
+                    try capture.trashSavedFile()
+                } catch QuickAccessCapture.TrashError.fileChanged {
+                    PasteboardHelper.showStatus("File changed. Check Finder before deleting.", systemImage: "exclamationmark.triangle", on: manager.screen)
+                    return
+                } catch {
+                    PasteboardHelper.showStatus("Couldn’t move to Trash", systemImage: "exclamationmark.triangle", on: manager.screen)
+                    return
                 }
                 manager.removeCapture(capture.id)
                 NotificationCenter.default.post(name: .deleteHistoryRecord, object: capture.recordID)
@@ -144,12 +145,6 @@ struct CaptureThumbnailView: View {
         }
 
         return provider
-    }
-
-    private func openInEditorAndDismiss() {
-        guard let image = capture.resolvedImage() else { return }
-        NotificationCenter.default.post(name: .openEditor, object: ImageWrapper(image, scale: capture.scale))
-        manager.removeCapture(capture.id)
     }
 
     private func saveToFile() {

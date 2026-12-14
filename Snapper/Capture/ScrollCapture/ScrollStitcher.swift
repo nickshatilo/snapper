@@ -79,7 +79,7 @@ final class ScrollStitcher {
         let bodyHeightBefore = strips.isEmpty ? frameHeight - previousFooter : initialBodyHeight
 
         let shift = min(verticalShift, frameHeight - previousFooter - 1)
-        guard shift >= 4 else {
+        guard shift > 0 else {
             return false
         }
 
@@ -91,7 +91,7 @@ final class ScrollStitcher {
         let headroom = maxHeight - (bodyHeightBefore + appendedHeight + newFooter)
         // Clamping keeps the rows adjacent to the seam, not the bottom rows.
         let stripHeight = min(fullStripHeight, headroom)
-        guard stripHeight >= 4 else {
+        guard stripHeight > 0 else {
             return false
         }
 
@@ -146,7 +146,7 @@ final class ScrollStitcher {
     /// footer top-to-bottom. Positions are computed in native CG space
     /// (bottom-left origin) with no flip transform, so every segment renders
     /// upright.
-    private func makeImage() -> CGImage? {
+    func makeImage() -> CGImage? {
         guard hasAppendedContent else { return initialImage }
 
         let initialBody: CGImage

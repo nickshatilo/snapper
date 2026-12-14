@@ -63,7 +63,7 @@ final class ScrollCaptureCoordinator {
         areaSelectorController?.show(freezeScreen: false, showMagnifier: options.showMagnifier)
     }
 
-    private func runCaptureSession(
+    func runCaptureSession(
         appKitRect selectedAppKitRect: CGRect,
         primaryScreenMaxY: CGFloat,
         options: CaptureOptions
@@ -115,6 +115,12 @@ final class ScrollCaptureCoordinator {
                 ),
                 region: rect
             )
+            guard !cancel.isSet else { return }
+            // A denied wheel event is silently discarded by macOS and would
+            // otherwise look exactly like a page that already reached its end.
+            if autoScroller.usesWheelEvents && !CGPreflightPostEventAccess() {
+                throw ScrollCaptureError.accessibilityRequired
+            }
             autoScroller.prepareForScrolling()
 
             await MainActor.run {
@@ -141,13 +147,21 @@ final class ScrollCaptureCoordinator {
             var steps = 0
             var reachedEnd = false
             var isPaused = false
+            var interruption: ScrollCaptureError?
 
             await MainActor.run {
                 controlPanel.state.statusText = "Auto-scrolling..."
             }
 
             scrollLoop: while !stop.isSet, !cancel.isSet, steps < maxScrollSteps, !stitcher.reachedMaxHeight {
+                if await recorder.hasStopped {
+                    interruption = .streamStopped
+                    break
+                }
                 switch autoScroller.requestNextStep() {
+                case .failed:
+                    interruption = .scrollFailed
+                    break scrollLoop
                 case .reachedEnd:
                     reachedEnd = true
                     break scrollLoop
@@ -182,6 +196,10 @@ final class ScrollCaptureCoordinator {
                     lastAcceptedFrame: lastAcceptedFrame,
                     isInterrupted: { stop.isSet || cancel.isSet }
                 )
+                if await recorder.hasStopped {
+                    interruption = .streamStopped
+                    break
+                }
 
                 switch measurement {
                 case .interrupted:
@@ -233,6 +251,7 @@ final class ScrollCaptureCoordinator {
                 }
 
                 if consecutiveFailures >= maxConsecutiveFailures {
+                    interruption = .noConfirmedScrollMotion
                     break
                 }
             }
@@ -243,15 +262,22 @@ final class ScrollCaptureCoordinator {
 
             // Content that fits without scrolling (immediate end) or a user
             // stop is a successful single-frame capture, not an error.
-            guard stitcher.hasAppendedContent || reachedEnd || stop.isSet else {
-                throw ScrollCaptureError.noConfirmedScrollMotion
+            if !reachedEnd && !stop.isSet {
+                if !stitcher.hasAppendedContent {
+                    throw interruption ?? ScrollCaptureError.noConfirmedScrollMotion
+                }
+                if stitcher.reachedMaxHeight || steps >= maxScrollSteps {
+                    interruption = .limitReached
+                }
             }
 
             // Stop producing frames before compositing and encoding a large
             // capture. The deferred stop still covers failures and cancellation.
             await recorder.stopCapturing()
             guard !cancel.isSet else { return }
-            let finalImage = stitcher.image
+            guard let finalImage = stitcher.makeImage() else { throw ScrollCaptureError.compositeFailed }
+            guard !cancel.isSet else { return }
+            await controlPanel.close()
             let result = CaptureResult(
                 image: finalImage,
                 mode: .scroll,
@@ -263,6 +289,9 @@ final class ScrollCaptureCoordinator {
             )
 
             await finishCaptureHandler(result, options)
+            if let interruption, !stop.isSet {
+                await CaptureFailureAlert.presentPartialScrollCapture(interruption.localizedDescription)
+            }
         } catch {
             guard !cancel.isSet else { return }
             await MainActor.run {
@@ -307,9 +336,6 @@ final class ScrollCaptureCoordinator {
             case let .moved(estimate):
                 if estimate.confidence < 0.48 {
                     verdict = .ambiguous
-                } else if estimate.verticalShift < 6 {
-                    // Real but too small to stitch: treat like no motion.
-                    verdict = .stationary
                 } else {
                     return .moved(frame, estimate)
                 }
@@ -342,13 +368,28 @@ private final class LockedFlag: @unchecked Sendable {
     }
 }
 
-private enum ScrollCaptureError: LocalizedError {
+enum ScrollCaptureError: LocalizedError {
+    case accessibilityRequired
+    case scrollFailed
+    case streamStopped
+    case compositeFailed
+    case limitReached
     case noInitialFrame
     case noConfirmedScrollMotion
     case selectionOffDisplay
 
     var errorDescription: String? {
         switch self {
+        case .accessibilityRequired:
+            return "Allow Snapper in System Settings → Privacy & Security → Accessibility to scroll other apps."
+        case .scrollFailed:
+            return "Snapper couldn't scroll the selected window."
+        case .streamStopped:
+            return "The recording stream was interrupted."
+        case .compositeFailed:
+            return "Snapper couldn't combine the frames. Try a smaller region."
+        case .limitReached:
+            return "The capture reached its size or step limit."
         case .noInitialFrame:
             return "Scroll capture couldn't start the video stream."
         case .noConfirmedScrollMotion:
