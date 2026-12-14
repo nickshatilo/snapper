@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct QuickAccessOverlayView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let manager: QuickAccessManager
     let thumbnailWidth: CGFloat
 
@@ -21,7 +22,7 @@ struct QuickAccessOverlayView: View {
         }
         .frame(width: thumbnailWidth)
         .frame(maxHeight: .infinity, alignment: .topTrailing)
-        .animation(.interactiveSpring(response: 0.38, dampingFraction: 0.9, blendDuration: 0.1), value: manager.captures.map(\.id))
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: manager.captures.map(\.id))
         .scrollIndicators(.never)
         .background(Color.clear)
     }

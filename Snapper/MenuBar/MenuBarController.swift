@@ -15,10 +15,12 @@ final class MenuBarController {
         }
 
         guard let button = statusItem?.button else { return }
-        let image = NSImage(systemSymbolName: "camera.viewfinder", accessibilityDescription: "Snapper")
+        let image = NSImage(named: "LiftMark")?.copy() as? NSImage
             ?? NSImage(systemSymbolName: "camera", accessibilityDescription: "Snapper")
         if let image {
             image.isTemplate = true
+            image.size = NSSize(width: 18, height: 17)
+            image.accessibilityDescription = "Snapper"
             statusItem?.length = NSStatusItem.squareLength
             button.image = image
             button.title = ""

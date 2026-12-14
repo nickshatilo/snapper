@@ -3,6 +3,14 @@ import ImageIO
 import UniformTypeIdentifiers
 
 enum ImageUtils {
+    private static func identifier(for format: ImageFormat) -> CFString {
+        switch format {
+        case .png: return UTType.png.identifier as CFString
+        case .jpeg: return UTType.jpeg.identifier as CFString
+        case .tiff: return UTType.tiff.identifier as CFString
+        }
+    }
+
     /// `scale` is the source display's backing scale. It is written as DPI
     /// metadata so a retina capture read back from disk keeps its on-screen
     /// point size instead of being treated as twice as large.
@@ -13,17 +21,22 @@ enum ImageUtils {
         jpegQuality: Double = 0.9,
         scale: CGFloat = 1
     ) -> Bool {
-        let utType: UTType
-        switch format {
-        case .png: utType = .png
-        case .jpeg: utType = .jpeg
-        case .tiff: utType = .tiff
-        }
-
-        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, utType.identifier as CFString, 1, nil) else {
+        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, identifier(for: format), 1, nil) else {
             return false
         }
+        return encode(image, to: destination, format: format, jpegQuality: jpegQuality, scale: scale)
+    }
 
+    static func encodedData(_ image: CGImage, format: ImageFormat, scale: CGFloat) -> Data? {
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, identifier(for: format), 1, nil),
+              encode(image, to: destination, format: format, jpegQuality: 0.9, scale: scale) else { return nil }
+        return data as Data
+    }
+
+    private static func encode(
+        _ image: CGImage, to destination: CGImageDestination, format: ImageFormat, jpegQuality: Double, scale: CGFloat
+    ) -> Bool {
         var properties: [CFString: Any] = [:]
         if format == .jpeg {
             properties[kCGImageDestinationLossyCompressionQuality] = jpegQuality
@@ -91,10 +104,12 @@ enum ImageUtils {
     }
 
     static func generateThumbnail(_ image: CGImage, maxWidth: CGFloat = Constants.Defaults.thumbnailWidth) -> CGImage? {
-        guard image.width > 0, image.height > 0 else { return nil }
-        let aspectRatio = CGFloat(image.height) / CGFloat(image.width)
-        let targetWidth = min(maxWidth, CGFloat(image.width))
-        let targetHeight = targetWidth * aspectRatio
-        return resize(image, to: CGSize(width: targetWidth, height: targetHeight))
+        guard image.width > 0, image.height > 0, maxWidth >= 1 else { return nil }
+        // Bound both dimensions, including narrow, very tall scroll captures.
+        let scale = min(1, maxWidth / CGFloat(max(image.width, image.height)))
+        return resize(image, to: CGSize(
+            width: max(1, CGFloat(image.width) * scale),
+            height: max(1, CGFloat(image.height) * scale)
+        ))
     }
 }

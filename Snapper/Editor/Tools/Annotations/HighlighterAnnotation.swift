@@ -53,12 +53,15 @@ final class HighlighterAnnotation: Annotation {
     }
 
     func duplicate() -> any Annotation {
-        HighlighterAnnotation(
+        let copy = HighlighterAnnotation(
             id: id,
             start: start,
             end: end,
             color: color,
             strokeWidth: strokeWidth
         )
+        copy.zOrder = zOrder
+        copy.isVisible = isVisible
+        return copy
     }
 }

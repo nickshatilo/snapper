@@ -61,7 +61,7 @@ final class EllipseAnnotation: Annotation {
     }
 
     func duplicate() -> any Annotation {
-        EllipseAnnotation(
+        let copy = EllipseAnnotation(
             id: id,
             rect: rect,
             strokeColor: strokeColor,
@@ -69,6 +69,9 @@ final class EllipseAnnotation: Annotation {
             strokeWidth: strokeWidth,
             rotationDegrees: rotationDegrees
         )
+        copy.zOrder = zOrder
+        copy.isVisible = isVisible
+        return copy
     }
 
     private var rotationRadians: CGFloat {

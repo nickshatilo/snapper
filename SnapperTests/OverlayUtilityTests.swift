@@ -68,11 +68,11 @@ final class OverlayUtilityTests: XCTestCase {
             XCTAssertTrue(sound.fileCandidates.isEmpty, sound.rawValue)
         }
 
+        XCTAssertNil(CaptureSound.cameraShot.nsSoundName)
         let candidates = CaptureSound.cameraShot.fileCandidates
-        XCTAssertFalse(candidates.isEmpty)
+        XCTAssertEqual(candidates.map { ($0 as NSString).lastPathComponent }, ["Screen Capture.aif", "Grab.aif"])
         for path in candidates {
             XCTAssertTrue(path.hasPrefix("/System/Library/"), path)
-            XCTAssertEqual((path as NSString).pathExtension, "aif", path)
         }
     }
 

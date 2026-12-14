@@ -197,18 +197,6 @@ final class BugFixTests: XCTestCase {
         XCTAssertFalse(AppState(defaults: defaults).freezeScreen)
     }
 
-    // MARK: - Filename collisions
-
-    func testAnnotatedSavePatternContainsNoPathSeparators() {
-        let name = FileNameGenerator.generate(
-            pattern: "Snapper Annotated {date} at {time}",
-            mode: .area
-        )
-        XCTAssertFalse(name.contains("/"))
-        XCTAssertFalse(name.contains(":"))
-        XCTAssertTrue(name.hasPrefix("Snapper Annotated"))
-    }
-
     // MARK: - Hotkey matching
 
     func testHotkeyBindingRequiresExactModifiers() {

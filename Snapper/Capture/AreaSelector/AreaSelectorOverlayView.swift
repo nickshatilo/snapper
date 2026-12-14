@@ -43,35 +43,41 @@ final class AreaSelectorOverlayView: NSView {
 
         if let frozenImage {
             context.draw(frozenImage, in: bounds)
+        } else {
+            context.clear(bounds)
         }
 
         if let rect = selectionRect {
-            // Only dim the screen once selection starts so users can see the target content clearly.
+            // Leave the selection undimmed without redrawing the frozen display.
+            context.beginPath()
+            context.addRect(bounds)
+            context.addRect(rect)
             context.setFillColor(overlayColor.cgColor)
-            context.fill(bounds)
-
-            // Clear the selection area
-            if frozenImage != nil {
-                context.saveGState()
-                context.clip(to: rect)
-                if let frozenImage {
-                    context.draw(frozenImage, in: bounds)
-                }
-                context.restoreGState()
-            } else {
-                context.clear(rect)
-            }
-
-            // Dashed border
-            context.setStrokeColor(selectionBorderColor.cgColor)
-            context.setLineWidth(1.0)
-            context.setLineDash(phase: 0, lengths: [6, 4])
-            context.stroke(rect)
-
-            // Dimension label
+            context.fillPath(using: .evenOdd)
+            drawFrame(rect, in: context)
             drawDimensionLabel(context: context, rect: rect)
         }
+    }
 
+    private func drawFrame(_ rect: CGRect, in context: CGContext) {
+        guard !rect.isEmpty else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.setStrokeColor(NSColor.black.withAlphaComponent(0.55).cgColor)
+        context.stroke(rect.insetBy(dx: -1, dy: -1), width: 2)
+        context.setStrokeColor(selectionBorderColor.cgColor)
+        context.stroke(rect, width: 1)
+
+        let side = min(9, rect.width / 3, rect.height / 3)
+        guard side >= 4 else { return }
+        context.setFillColor(selectionBorderColor.cgColor)
+        for x in [rect.minX, rect.maxX] {
+            for y in [rect.minY, rect.maxY] {
+                let handle = CGRect(x: x - side / 2, y: y - side / 2, width: side, height: side)
+                context.addPath(CGPath(roundedRect: handle, cornerWidth: 2, cornerHeight: 2, transform: nil))
+            }
+        }
+        context.fillPath()
     }
 
     private func drawDimensionLabel(context: CGContext, rect: CGRect) {
@@ -85,7 +91,7 @@ final class AreaSelectorOverlayView: NSView {
             w = Int(rect.width * scale)
             h = Int(rect.height * scale)
         }
-        let text = "\(w) × \(h)"
+        let text = "\(w) × \(h) px"
 
         let attrs: [NSAttributedString.Key: Any] = [
             .font: dimensionFont,
@@ -93,9 +99,9 @@ final class AreaSelectorOverlayView: NSView {
         ]
         let size = (text as NSString).size(withAttributes: attrs)
 
-        let horizontalPadding: CGFloat = 6
-        let verticalPadding: CGFloat = 2
-        let gap: CGFloat = 8
+        let horizontalPadding: CGFloat = 10
+        let verticalPadding: CGFloat = 5
+        let gap: CGFloat = 13
 
         // Below the selection when there is room, else above it, else inside
         // along its bottom edge, so the label is never clipped off-screen.
@@ -120,8 +126,8 @@ final class AreaSelectorOverlayView: NSView {
             width: size.width + horizontalPadding * 2,
             height: size.height + verticalPadding * 2
         )
-        context.setFillColor(NSColor.black.withAlphaComponent(0.7).cgColor)
-        let bgPath = CGPath(roundedRect: bgRect, cornerWidth: 4, cornerHeight: 4, transform: nil)
+        context.setFillColor(NSColor(white: 0.075, alpha: 0.94).cgColor)
+        let bgPath = CGPath(roundedRect: bgRect, cornerWidth: 7, cornerHeight: 7, transform: nil)
         context.addPath(bgPath)
         context.fillPath()
 

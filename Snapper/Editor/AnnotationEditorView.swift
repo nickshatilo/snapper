@@ -8,7 +8,12 @@ struct AnnotationEditorView: View {
         VStack(spacing: 0) {
             // Top tool options bar
             HStack(spacing: 10) {
-                ToolOptionsView(canvasState: canvasState, toolManager: toolManager)
+                ScrollView(.horizontal) {
+                    ToolOptionsView(canvasState: canvasState, toolManager: toolManager)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .frame(height: 44)
+                }
+                .scrollBounceBehavior(.basedOnSize)
 
                 if canvasState.isOCRProcessing {
                     Spacer()
@@ -37,7 +42,7 @@ struct AnnotationEditorView: View {
             HStack(spacing: 0) {
                 // Left toolbar
                 ToolbarView(toolManager: toolManager)
-                    .frame(width: 44)
+                    .frame(width: 54)
                     .background(.bar)
                     .zIndex(2)
 
@@ -67,43 +72,47 @@ struct AnnotationEditorView: View {
     }
 
     private var statusBar: some View {
-        HStack {
-            Text("\(canvasState.imageWidth) × \(canvasState.imageHeight)")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            Spacer()
-
-            Text("Zoom: \(Int(canvasState.zoomLevel * 100))%")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            Spacer()
-
-            HStack(spacing: 8) {
+        HStack(spacing: 12) {
+            ControlGroup {
                 Button(action: { canvasState.undoManager.undo(state: canvasState) }) {
-                    Image(systemName: "arrow.uturn.backward")
+                    Label("Undo", systemImage: "arrow.uturn.backward")
                 }
                 .disabled(!canvasState.undoManager.canUndo)
                 .help("Undo (⌘Z)")
-
                 Button(action: { canvasState.undoManager.redo(state: canvasState) }) {
-                    Image(systemName: "arrow.uturn.forward")
+                    Label("Redo", systemImage: "arrow.uturn.forward")
                 }
                 .disabled(!canvasState.undoManager.canRedo)
                 .help("Redo (⌘⇧Z)")
             }
+            .labelStyle(.iconOnly)
+            .fixedSize()
 
             Spacer()
+            Text("\(canvasState.imageWidth) × \(canvasState.imageHeight) px")
+            Divider().frame(height: 14)
+            Text("\(Int(canvasState.zoomLevel * 100))%")
+                .accessibilityLabel("Zoom \(Int(canvasState.zoomLevel * 100)) percent")
+            Spacer()
 
-            Menu("Export") {
-                Button("Copy to Clipboard ⌘C") { exportToClipboard() }
-                Button("Save ⌘S") { exportSave() }
-                Button("Save As... ⌘⇧S") { exportSaveAs() }
+            Menu("Save") {
+                Button("Save ⌘S", action: exportSave)
+                Button("Save As… ⌘⇧S", action: exportSaveAs)
+            } primaryAction: {
+                exportSave()
             }
+            .fixedSize()
+            .help("Save (⌘S)")
+
+            Button(action: exportToClipboard) {
+                Label("Copy image", systemImage: "doc.on.doc")
+            }
+            .buttonStyle(.borderedProminent)
+            .help("Copy image (⌘C)")
         }
+        .monospacedDigit()
         .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        .padding(.vertical, 9)
         .background(.bar)
     }
 
@@ -113,25 +122,10 @@ struct AnnotationEditorView: View {
         }
 
         // Tool shortcuts
-        if keyPress.modifiers.isEmpty {
-            switch keyPress.characters.lowercased() {
-            case "v": toolManager.currentTool = .textSelect; return .handled
-            case "o": toolManager.currentTool = .ocr; return .handled
-            case "m": toolManager.currentTool = .hand; return .handled
-            case "a": toolManager.currentTool = .arrow; return .handled
-            case "r": toolManager.currentTool = .rectangle; return .handled
-            case "e": toolManager.currentTool = .ellipse; return .handled
-            case "l": toolManager.currentTool = .line; return .handled
-            case "p": toolManager.currentTool = .pencil; return .handled
-            case "h": toolManager.currentTool = .highlighter; return .handled
-            case "t": toolManager.currentTool = .text; return .handled
-            case "b": toolManager.currentTool = .blur; return .handled
-            case "x": toolManager.currentTool = .pixelate; return .handled
-            case "s": toolManager.currentTool = .spotlight; return .handled
-            case "n": toolManager.currentTool = .counter; return .handled
-            case "c": toolManager.currentTool = .crop; return .handled
-            default: break
-            }
+        if keyPress.modifiers.isEmpty,
+           let tool = ToolType.allCases.first(where: { $0.shortcutKey == keyPress.characters.uppercased() }) {
+            toolManager.currentTool = tool
+            return .handled
         }
 
         if keyPress.modifiers.contains(.command) {

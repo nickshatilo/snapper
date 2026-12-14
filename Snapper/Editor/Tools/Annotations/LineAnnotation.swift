@@ -59,7 +59,7 @@ final class LineAnnotation: Annotation {
     }
 
     func duplicate() -> any Annotation {
-        LineAnnotation(
+        let copy = LineAnnotation(
             id: id,
             start: start,
             end: end,
@@ -67,5 +67,8 @@ final class LineAnnotation: Annotation {
             strokeWidth: strokeWidth,
             isDashed: isDashed
         )
+        copy.zOrder = zOrder
+        copy.isVisible = isVisible
+        return copy
     }
 }

@@ -46,21 +46,37 @@ struct SettingsView: View {
     var body: some View {
         @Bindable var appState = appState
 
-        VStack(spacing: 0) {
-            Text(selectedTab.title)
-                .font(.headline)
-                .foregroundStyle(.primary)
-                .padding(.top, 12)
-                .padding(.bottom, 6)
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Image(nsImage: NSApp.applicationIconImage)
+                        .resizable().frame(width: 32, height: 32)
+                    Text("Snapper").font(.title3.bold())
+                }
+                .padding(.leading, 6)
+                .padding(.bottom, 16)
 
-            tabStrip
-                .padding(.horizontal, 16)
-                .padding(.bottom, 10)
-
+                ForEach(SettingsTab.allCases) { tab in
+                    Button { selectedTab = tab } label: {
+                        Label(tab.title, systemImage: tab.iconName)
+                            .fontWeight(selectedTab == tab ? .semibold : .regular)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 12)
+                            .frame(height: 34)
+                    }
+                    .buttonStyle(ToolButtonStyle(selected: selectedTab == tab))
+                }
+                Spacer()
+                Text("Version \(appVersion)").font(.caption).foregroundStyle(.secondary).padding(.leading, 12)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 20)
+            .frame(width: 164)
+            .background(.bar)
             Divider()
-
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    Text(selectedTab.title).font(.title.bold())
                     switch selectedTab {
                     case .general:
                         systemSection(appState: $appState)
@@ -80,21 +96,15 @@ struct SettingsView: View {
                         aboutSection
                     }
                 }
-                .frame(maxWidth: 540, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.horizontal, 20)
-                .padding(.vertical, 18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(24)
             }
-
-            Divider()
-
-            footer
+            .id(selectedTab)
         }
-        .frame(width: 680, height: 520)
+        .frame(width: 740, height: 520)
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
             syncLaunchAtLoginState()
-            calculateStorageSize()
         }
         .onChange(of: selectedTab) { _, tab in
             if tab == .history {
@@ -106,57 +116,6 @@ struct SettingsView: View {
                 calculateStorageSize()
             }
         }
-    }
-
-    private var footer: some View {
-        HStack {
-            Spacer()
-            HStack(spacing: 4) {
-                Text("Made by Nick Shatilo")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                Text("•")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                Link("nickshatilo.com", destination: URL(string: "https://nickshatilo.com")!)
-                    .font(.caption2)
-            }
-            Spacer()
-        }
-        .padding(.vertical, 7)
-        .padding(.horizontal, 12)
-        .background(.bar)
-    }
-
-    private var tabStrip: some View {
-        HStack {
-            Spacer(minLength: 0)
-            HStack(spacing: 8) {
-                ForEach(SettingsTab.allCases) { tab in
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.15)) {
-                            selectedTab = tab
-                        }
-                    } label: {
-                        VStack(spacing: 4) {
-                            Image(systemName: tab.iconName)
-                                .font(.system(size: 17, weight: .semibold))
-                            Text(tab.title)
-                                .font(.caption)
-                        }
-                        .foregroundStyle(selectedTab == tab ? .primary : .secondary)
-                        .frame(width: 86, height: 48)
-                        .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(selectedTab == tab ? Color.primary.opacity(0.12) : Color.clear)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity)
     }
 
     private func systemSection(appState: Bindable<AppState>) -> some View {
@@ -441,13 +400,10 @@ struct SettingsView: View {
     }
 
     private var aboutSection: some View {
-        SettingsSection(title: "About", drawsDivider: false) {
+        SettingsSection(title: "Application", drawsDivider: false) {
             HStack(alignment: .center, spacing: 14) {
-                Image(systemName: "camera.viewfinder")
-                    .font(.system(size: 30, weight: .semibold))
-                    .foregroundStyle(.tint)
-                    .frame(width: 48, height: 48)
-                    .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable().frame(width: 48, height: 48)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Snapper")
@@ -463,7 +419,7 @@ struct SettingsView: View {
             }
 
             HStack(spacing: 6) {
-                Text("Open source macOS screenshot tool.")
+                Link("Made by Nick Shatilo", destination: URL(string: "https://nickshatilo.com")!)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if let githubURL = URL(string: Constants.App.githubURL) {
@@ -545,7 +501,6 @@ struct SettingsView: View {
 
     private func clearHistory() {
         NotificationCenter.default.post(name: .clearHistoryRequested, object: nil)
-        calculateStorageSize()
     }
 }
 
@@ -601,7 +556,7 @@ private struct ToggleRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .toggleStyle(.checkbox)
+        .toggleStyle(.switch)
         .onChange(of: isOn) { _, newValue in
             onChange?(newValue)
         }

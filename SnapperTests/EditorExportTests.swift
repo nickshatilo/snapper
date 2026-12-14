@@ -80,6 +80,7 @@ final class EditorExportTests: XCTestCase {
         XCTAssertTrue(state.hasUnsavedChanges)
 
         XCTAssertTrue(state.undoManager.discardLastAdd(of: text.id))
+        XCTAssertFalse(state.undoManager.canUndo)
         XCTAssertFalse(state.hasUnsavedChanges)
     }
 
@@ -156,10 +157,12 @@ final class EditorExportTests: XCTestCase {
     // MARK: - Saving
 
     func testFormatFollowsPathExtension() {
-        XCTAssertEqual(EditorExporter.format(forPathExtension: "png"), .png)
+        let extensions: [(ImageFormat, String)] = [(.png, "png"), (.jpeg, "jpeg"), (.tiff, "tiff")]
+        for (format, suffix) in extensions {
+            XCTAssertEqual(format.fileExtension, suffix)
+            XCTAssertEqual(EditorExporter.format(forPathExtension: suffix), format)
+        }
         XCTAssertEqual(EditorExporter.format(forPathExtension: "JPG"), .jpeg)
-        XCTAssertEqual(EditorExporter.format(forPathExtension: "jpeg"), .jpeg)
-        XCTAssertEqual(EditorExporter.format(forPathExtension: "tiff"), .tiff)
         XCTAssertEqual(EditorExporter.format(forPathExtension: "tif"), .tiff)
         XCTAssertEqual(EditorExporter.format(forPathExtension: ""), .png)
         XCTAssertEqual(EditorExporter.format(forPathExtension: "gif"), .png)

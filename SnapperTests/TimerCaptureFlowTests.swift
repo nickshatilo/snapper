@@ -2,6 +2,7 @@ import XCTest
 @testable import Snapper
 
 final class TimerCaptureFlowTests: XCTestCase {
+    private let suiteName = "TimerCaptureFlowTests-\(UUID().uuidString)"
     private var defaults: UserDefaults!
     private var notificationCenter: NotificationCenter!
     private var appState: AppState!
@@ -9,8 +10,7 @@ final class TimerCaptureFlowTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        defaults = UserDefaults(suiteName: #function)
-        defaults.removePersistentDomain(forName: #function)
+        defaults = UserDefaults(suiteName: suiteName)
         notificationCenter = NotificationCenter()
         appState = AppState(defaults: defaults)
         coordinator = CaptureCoordinator(appState: appState, notificationCenter: notificationCenter)
@@ -18,7 +18,7 @@ final class TimerCaptureFlowTests: XCTestCase {
 
     override func tearDown() {
         coordinator = nil
-        defaults.removePersistentDomain(forName: #function)
+        defaults.removePersistentDomain(forName: suiteName)
         appState = nil
         notificationCenter = nil
         defaults = nil

@@ -80,7 +80,8 @@ final class ShellFixTests: XCTestCase {
         XCTAssertFalse(name.contains("/"))
         XCTAssertFalse(name.contains(":"))
         XCTAssertFalse(name.hasPrefix("."))
-        XCTAssertFalse(name.isEmpty)
+        XCTAssertTrue(name.contains("Live"))
+        XCTAssertTrue(name.hasSuffix("Window"))
     }
 
     func testEmptyPatternStaysInsideSaveDirectory() {
@@ -165,12 +166,12 @@ final class ShellFixTests: XCTestCase {
     }
 
     func testOCRCopyIsDownscaledBelowRecognitionCap() throws {
-        let large = try makeImage(width: 6000, height: 1500)
+        let large = try makeImage(width: 3000, height: 300)
         let scaled = HistoryManager.downscaledForOCR(large)
         XCTAssertEqual(scaled.width, 2400)
-        XCTAssertEqual(scaled.height, 600)
+        XCTAssertEqual(scaled.height, 240)
 
-        let small = try makeImage(width: 800, height: 600)
+        let small = try makeImage(width: 80, height: 60)
         XCTAssertTrue(HistoryManager.downscaledForOCR(small) === small)
     }
 

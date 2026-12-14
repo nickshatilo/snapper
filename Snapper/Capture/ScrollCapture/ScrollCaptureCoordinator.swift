@@ -4,7 +4,7 @@ import ScreenCaptureKit
 final class ScrollCaptureCoordinator {
     private let appState: AppState
     private let captureService = ScreenCaptureService()
-    private let finishCaptureHandler: @MainActor (CaptureResult, CaptureOptions) -> Void
+    private let finishCaptureHandler: @MainActor (CaptureResult, CaptureOptions) async -> Void
     private let errorHandler: @MainActor (Error, String) -> Void
     private let onSessionEnd: @MainActor () -> Void
 
@@ -24,7 +24,7 @@ final class ScrollCaptureCoordinator {
 
     init(
         appState: AppState,
-        finishCapture: @escaping @MainActor (CaptureResult, CaptureOptions) -> Void,
+        finishCapture: @escaping @MainActor (CaptureResult, CaptureOptions) async -> Void,
         handleError: @escaping @MainActor (Error, String) -> Void,
         onSessionEnd: @escaping @MainActor () -> Void
     ) {
@@ -247,6 +247,10 @@ final class ScrollCaptureCoordinator {
                 throw ScrollCaptureError.noConfirmedScrollMotion
             }
 
+            // Stop producing frames before compositing and encoding a large
+            // capture. The deferred stop still covers failures and cancellation.
+            await recorder.stopCapturing()
+            guard !cancel.isSet else { return }
             let finalImage = stitcher.image
             let result = CaptureResult(
                 image: finalImage,
@@ -258,9 +262,7 @@ final class ScrollCaptureCoordinator {
                 scale: rect.width > 0 ? CGFloat(finalImage.width) / rect.width : 1
             )
 
-            await MainActor.run {
-                self.finishCaptureHandler(result, options)
-            }
+            await finishCaptureHandler(result, options)
         } catch {
             guard !cancel.isSet else { return }
             await MainActor.run {

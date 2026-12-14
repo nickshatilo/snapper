@@ -7,19 +7,13 @@ final class CaptureCoordinator {
     private lazy var scrollCaptureCoordinator = ScrollCaptureCoordinator(
         appState: appState,
         finishCapture: { [weak self] result, options in
-            Task { @MainActor in
-                self?.finishCapture(result: result, options: options)
-            }
+            await self?.finishCapture(result: result, options: options)
         },
         handleError: { [weak self] error, context in
-            Task { @MainActor in
-                self?.handleCaptureError(error, context: context)
-            }
+            self?.handleCaptureError(error, context: context)
         },
         onSessionEnd: { [weak self] in
-            Task { @MainActor in
-                self?.appState.isCapturing = false
-            }
+            self?.appState.isCapturing = false
         }
     )
     private var areaSelectorController: AreaSelectorWindowController?
@@ -231,13 +225,24 @@ final class CaptureCoordinator {
     }
 
     @MainActor
-    func finishCapture(result: CaptureResult, options: CaptureOptions) {
-        appState.isCapturing = false
-
-        // Copy to clipboard
+    func finishCapture(result: CaptureResult, options: CaptureOptions) async {
+        // Keep the reservation until the clipboard is ready, so a slow
+        // encode cannot finish after a subsequent capture and replace it.
+        var exportData: Data?
         if options.copyToClipboard {
-            PasteboardHelper.copyImage(result.image, scale: result.scale)
+            let changeCount = NSPasteboard.general.changeCount
+            let encoded = await Task.detached(priority: .userInitiated) {
+                PasteboardHelper.ImageData(result.image, scale: result.scale)
+            }.value
+            if NSPasteboard.general.changeCount == changeCount {
+                PasteboardHelper.copyImage(encoded)
+            }
+            if options.saveToFile {
+                exportData = encoded.data(for: options.format)
+            }
         }
+        // Scroll sessions release the reservation when the control panel closes.
+        if result.mode != .scroll { appState.isCapturing = false }
 
         // Play sound
         if options.playSound {
@@ -245,7 +250,7 @@ final class CaptureCoordinator {
         }
 
         let recordID = UUID()
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: .userInitiated).async { [exportData] in
             var savedURL: URL?
             var fileSize = 0
             if options.saveToFile {
@@ -262,12 +267,11 @@ final class CaptureCoordinator {
                         .appendingPathComponent(filename)
                         .appendingPathExtension(options.format.fileExtension)
                 ) {
-                    if ImageUtils.save(
-                        result.image,
-                        to: url,
-                        format: options.format,
-                        jpegQuality: options.jpegQuality,
-                        scale: result.scale
+                    if let exportData, (try? exportData.write(to: url)) != nil {
+                        savedURL = url
+                        fileSize = exportData.count
+                    } else if ImageUtils.save(
+                        result.image, to: url, format: options.format, jpegQuality: options.jpegQuality, scale: result.scale
                     ) {
                         savedURL = url
                         fileSize = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
@@ -277,6 +281,7 @@ final class CaptureCoordinator {
                 }
             }
             let thumbnail = ImageUtils.generateThumbnail(result.image)
+            let thumbnailURL = thumbnail.flatMap { HistoryManager.saveThumbnail($0, for: recordID) }
             let saveFailed = options.saveToFile && savedURL == nil
 
             DispatchQueue.main.async {
@@ -287,7 +292,8 @@ final class CaptureCoordinator {
                         result: result,
                         savedURL: savedURL,
                         fileSize: fileSize,
-                        thumbnail: thumbnail
+                        thumbnail: thumbnail,
+                        thumbnailURL: thumbnailURL
                     )
                 )
                 // After the post: the alert is modal, and the capture should
@@ -331,6 +337,7 @@ struct CaptureCompletedInfo {
     let savedURL: URL?
     let fileSize: Int
     let thumbnail: CGImage?
+    let thumbnailURL: URL?
 }
 
 extension Notification.Name {

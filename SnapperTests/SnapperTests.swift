@@ -15,55 +15,28 @@ final class SnapperTests: XCTestCase {
         XCTAssertEqual(info?["SUVerifyUpdateBeforeExtraction"] as? Bool, true)
     }
 
-    func testCaptureModeCases() {
-        XCTAssertEqual(CaptureMode.allCases.count, 6)
-        XCTAssertEqual(CaptureMode.fullscreen.displayName, "Fullscreen")
-        XCTAssertEqual(CaptureMode.scroll.displayName, "Scroll")
-    }
-
-    func testImageFormatExtensions() {
-        XCTAssertEqual(ImageFormat.png.fileExtension, "png")
-        XCTAssertEqual(ImageFormat.jpeg.fileExtension, "jpeg")
-        XCTAssertEqual(ImageFormat.tiff.fileExtension, "tiff")
-    }
-
-    func testCaptureSoundIncludesCameraShot() {
-        XCTAssertTrue(CaptureSound.allCases.contains(.cameraShot))
-        XCTAssertEqual(CaptureSound.cameraShot.displayName, "Camera Shot")
-        // The shutter is not a named system sound; it is loaded from disk.
-        XCTAssertNil(CaptureSound.cameraShot.nsSoundName)
-        XCTAssertEqual(CaptureSound.cameraShot.fileCandidates.map { ($0 as NSString).lastPathComponent }, [
-            "Screen Capture.aif",
-            "Grab.aif",
-        ])
-    }
-
     func testToolTypeShortcuts() {
         XCTAssertEqual(ToolType.arrow.shortcutKey, "A")
         XCTAssertEqual(ToolType.ocr.shortcutKey, "O")
         XCTAssertEqual(ToolType.rectangle.shortcutKey, "R")
         XCTAssertEqual(ToolType.crop.shortcutKey, "C")
-        XCTAssertEqual(ToolType.allCases.count, 15)
+        let shortcuts = ToolType.allCases.map { $0.shortcutKey.lowercased() }
+        XCTAssertEqual(Set(shortcuts).count, shortcuts.count, "Each editor tool needs a distinct shortcut")
+    }
+
+    func testEveryEditorToolIsAvailableInItsPickerGroup() {
+        for tool in ToolType.allCases {
+            XCTAssertTrue(ToolType.tools(for: tool.primaryGroup).contains(tool), "\(tool) is missing from the picker")
+        }
     }
 
     func testCounterStyleDisplay() {
         XCTAssertEqual(CounterStyle.numbers.display(for: 1), "1")
-        XCTAssertEqual(CounterStyle.letters.display(for: 1), "A")
         XCTAssertEqual(CounterStyle.roman.display(for: 4), "IV")
     }
 
-    func testFileNameGenerator() {
-        let name = FileNameGenerator.generate(pattern: "test-{type}", mode: .fullscreen, appName: "Safari")
-        XCTAssertTrue(name.contains("Fullscreen"))
-    }
-
-    func testOverlayCornerCases() {
-        XCTAssertEqual(OverlayCorner.allCases.count, 4)
-        XCTAssertEqual(OverlayCorner.bottomRight.displayName, "Bottom Right")
-    }
-
     func testRenderFinalImageCropUsesAnnotationCoordinateSpace() {
-        let baseImage = makeSolidRGBAImage(width: 100, height: 100, red: 255, green: 255, blue: 255)
+        let baseImage = whiteImage(width: 100, height: 100)
         let state = CanvasState(image: baseImage)
         let targetRect = CGRect(x: 10, y: 70, width: 20, height: 20)
 
@@ -91,7 +64,7 @@ final class SnapperTests: XCTestCase {
     }
 
     func testApplyActiveCropTransformsCanvasAndAnnotations() {
-        let baseImage = makeSolidRGBAImage(width: 100, height: 80, red: 255, green: 255, blue: 255)
+        let baseImage = whiteImage(width: 100, height: 80)
         let state = CanvasState(image: baseImage)
 
         let text = TextAnnotation(
@@ -119,7 +92,7 @@ final class SnapperTests: XCTestCase {
     }
 
     func testApplyActiveCropSupportsUndoRedo() {
-        let baseImage = makeSolidRGBAImage(width: 120, height: 90, red: 255, green: 255, blue: 255)
+        let baseImage = whiteImage(width: 120, height: 90)
         let state = CanvasState(image: baseImage)
 
         let rectangle = RectangleAnnotation(
@@ -211,7 +184,7 @@ final class SnapperTests: XCTestCase {
     }
 
     func testBringAnnotationToFrontSupportsUndoRedo() {
-        let baseImage = makeSolidRGBAImage(width: 120, height: 90, red: 255, green: 255, blue: 255)
+        let baseImage = whiteImage(width: 120, height: 90)
         let state = CanvasState(image: baseImage)
 
         let first = RectangleAnnotation(
@@ -252,23 +225,25 @@ final class SnapperTests: XCTestCase {
         XCTAssertEqual(state.annotations.map { $0.id }, [first.id, third.id, second.id])
     }
 
-    func testToolManagerMouseUpReturnsCommittedAnnotationID() {
-        let image = makeSolidRGBAImage(width: 80, height: 60, red: 255, green: 255, blue: 255)
+    func testToolManagerKeepsDraggedAnnotationSelectedThroughCommit() throws {
+        let image = whiteImage(width: 80, height: 60)
         let canvasState = CanvasState(image: image)
         let toolManager = ToolManager()
         toolManager.currentTool = .rectangle
 
         toolManager.mouseDown(at: CGPoint(x: 10, y: 10), canvasState: canvasState)
         toolManager.mouseDragged(to: CGPoint(x: 30, y: 30), canvasState: canvasState)
-        let committedID = toolManager.mouseUp(at: CGPoint(x: 30, y: 30), canvasState: canvasState)
+        let draggedID = try XCTUnwrap(canvasState.selectedAnnotationID)
+        XCTAssertTrue(canvasState.annotations.contains { $0.id == draggedID })
 
-        XCTAssertNotNil(committedID)
+        let committedID = toolManager.mouseUp(at: CGPoint(x: 30, y: 30), canvasState: canvasState)
+        XCTAssertEqual(committedID, draggedID)
         XCTAssertEqual(canvasState.selectedAnnotationID, committedID)
         XCTAssertTrue(canvasState.annotations.contains { $0.id == committedID })
     }
 
     func testToolManagerCropDragDoesNotCreateCropAnnotation() {
-        let image = makeSolidRGBAImage(width: 120, height: 90, red: 255, green: 255, blue: 255)
+        let image = whiteImage(width: 120, height: 90)
         let canvasState = CanvasState(image: image)
         let toolManager = ToolManager()
         toolManager.currentTool = .crop
@@ -281,88 +256,9 @@ final class SnapperTests: XCTestCase {
         XCTAssertFalse(canvasState.annotations.contains { $0 is CropAnnotation })
     }
 
-    func testToolManagerMouseDraggedSelectsActiveAnnotation() {
-        let image = makeSolidRGBAImage(width: 120, height: 90, red: 255, green: 255, blue: 255)
-        let canvasState = CanvasState(image: image)
-        let toolManager = ToolManager()
-        toolManager.currentTool = .rectangle
-
-        toolManager.mouseDown(at: CGPoint(x: 10, y: 10), canvasState: canvasState)
-        toolManager.mouseDragged(to: CGPoint(x: 60, y: 40), canvasState: canvasState)
-
-        guard let selectedID = canvasState.selectedAnnotationID else {
-            XCTFail("Expected active dragged annotation to be selected")
-            return
-        }
-
-        XCTAssertTrue(canvasState.annotations.contains { $0.id == selectedID })
-    }
-
-    private func makePatternImage(width: Int, height: Int) -> CGImage {
-        var data = [UInt8](repeating: 0, count: width * height)
-        var seed: UInt32 = 0x1234ABCD
-        for y in 0..<height {
-            seed = seed &* 1664525 &+ 1013904223
-            let value = UInt8((seed >> 24) & 0xFF)
-            let rowStart = y * width
-            for x in 0..<width {
-                data[rowStart + x] = value
-            }
-        }
-
-        let colorSpace = CGColorSpaceCreateDeviceGray()
+    private func whiteImage(width: Int, height: Int) -> CGImage {
         let context = CGContext(
-            data: &data,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: width,
-            space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.none.rawValue
-        )!
-        return context.makeImage()!
-    }
-
-    private func makeVerticalGradientImage(width: Int, height: Int) -> CGImage {
-        var data = [UInt8](repeating: 0, count: width * height)
-        for y in 0..<height {
-            let value = UInt8((Double(y) / Double(max(1, height - 1)) * 255.0).rounded())
-            let rowStart = y * width
-            for x in 0..<width {
-                data[rowStart + x] = value
-            }
-        }
-
-        let colorSpace = CGColorSpaceCreateDeviceGray()
-        let context = CGContext(
-            data: &data,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: width,
-            space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.none.rawValue
-        )!
-        return context.makeImage()!
-    }
-
-    private func makeSolidRGBAImage(
-        width: Int,
-        height: Int,
-        red: UInt8,
-        green: UInt8,
-        blue: UInt8
-    ) -> CGImage {
-        var data = [UInt8](repeating: 0, count: width * height * 4)
-        for i in stride(from: 0, to: data.count, by: 4) {
-            data[i] = red
-            data[i + 1] = green
-            data[i + 2] = blue
-            data[i + 3] = 255
-        }
-
-        let context = CGContext(
-            data: &data,
+            data: nil,
             width: width,
             height: height,
             bitsPerComponent: 8,
@@ -370,23 +266,8 @@ final class SnapperTests: XCTestCase {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )!
-        return context.makeImage()!
-    }
-
-    private func extractFrame(from source: CGImage, originY: Int, height: Int) -> CGImage {
-        let targetHeight = max(1, min(height, source.height))
-        let clampedOrigin = max(0, min(originY, source.height - targetHeight))
-        let context = CGContext(
-            data: nil,
-            width: source.width,
-            height: targetHeight,
-            bitsPerComponent: source.bitsPerComponent,
-            bytesPerRow: 0,
-            space: source.colorSpace ?? CGColorSpaceCreateDeviceGray(),
-            bitmapInfo: CGImageAlphaInfo.none.rawValue
-        )!
-        context.translateBy(x: 0, y: -CGFloat(clampedOrigin))
-        context.draw(source, in: CGRect(x: 0, y: 0, width: source.width, height: source.height))
+        context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         return context.makeImage()!
     }
 

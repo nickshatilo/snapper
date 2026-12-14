@@ -96,7 +96,7 @@ enum PrimaryToolGroup: CaseIterable {
         case .text: return "Text"
         case .draw: return "Draw"
         case .shapes: return "Shapes"
-        case .blur: return "Blur"
+        case .blur: return "Effects"
         case .crop: return "Crop"
         }
     }
@@ -130,9 +130,7 @@ extension ToolType {
             return .draw
         case .arrow, .rectangle, .ellipse, .line, .counter:
             return .shapes
-        case .blur, .pixelate:
-            return .blur
-        case .spotlight:
+        case .blur, .pixelate, .spotlight:
             return .blur
         case .crop:
             return .crop
@@ -175,7 +173,7 @@ extension ToolType {
         case .shapes:
             return [.arrow, .rectangle, .ellipse, .line, .counter]
         case .blur:
-            return [.blur, .pixelate]
+            return [.blur, .pixelate, .spotlight]
         case .crop:
             return [.crop]
         }

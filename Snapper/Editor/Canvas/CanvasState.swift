@@ -203,7 +203,8 @@ final class CanvasState {
     /// image, or nil when there is no usable crop. Snapping avoids
     /// resampling (softening) the whole image on a fractional offset.
     func activeCropPixelRect() -> CGRect? {
-        guard let rect = annotations.compactMap({ $0 as? CropAnnotation }).last?.rect else { return nil }
+        guard let crop = annotations.last(where: { $0 is CropAnnotation }) as? CropAnnotation else { return nil }
+        let rect = crop.rect
         return Self.pixelAlignedCropRect(rect, imageWidth: baseImage.width, imageHeight: baseImage.height)
     }
 
@@ -222,31 +223,19 @@ final class CanvasState {
 
     @discardableResult
     func applyActiveCrop() -> Bool {
-        let oldSnapshot = makeSnapshot()
         let imageBounds = CGRect(x: 0, y: 0, width: baseImage.width, height: baseImage.height)
         guard let cropRect = activeCropPixelRect() else {
             return false
         }
-
-        let outputWidth = Int(cropRect.width)
-        let outputHeight = Int(cropRect.height)
-
-        guard let context = CGContext(
-            data: nil,
-            width: outputWidth,
-            height: outputHeight,
-            bitsPerComponent: baseImage.bitsPerComponent,
-            bytesPerRow: 0,
-            space: baseImage.colorSpace ?? CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return false }
-
-        context.saveGState()
-        context.translateBy(x: -cropRect.minX, y: -cropRect.minY)
-        context.draw(baseImage, in: imageBounds)
-        context.restoreGState()
-
-        guard let croppedBaseImage = context.makeImage() else { return false }
+        if cropRect == imageBounds {
+            // Accepting the default crop changes only the tool state.
+            annotations.removeAll { $0 is CropAnnotation }
+            selectedAnnotationID = nil
+            selectedAnnotationIDs = []
+            return true
+        }
+        guard let croppedBaseImage = croppedImage(in: cropRect) else { return false }
+        let oldSnapshot = makeSnapshot()
 
         let translation = CGPoint(x: -cropRect.minX, y: -cropRect.minY)
         var translatedAnnotations: [any Annotation] = []
@@ -301,9 +290,22 @@ final class CanvasState {
         return selectedAnnotationIDs
     }
 
+    private func croppedImage(in rect: CGRect) -> CGImage? {
+        // Annotation coordinates are bottom-up. CGImage crops from the top.
+        baseImage.cropping(to: CGRect(x: rect.minX, y: CGFloat(baseImage.height) - rect.maxY,
+                                      width: rect.width, height: rect.height))
+    }
+
     func renderFinalImage() -> CGImage? {
         let imageBounds = CGRect(x: 0, y: 0, width: baseImage.width, height: baseImage.height)
         let exportRect = activeCropPixelRect() ?? imageBounds
+
+        if !annotations.contains(where: { $0.isVisible && !($0 is CropAnnotation) }) {
+            // The input is already a finished, immutable bitmap. Avoid a
+            // full-resolution redraw for an untouched capture or a crop alone.
+            if exportRect == imageBounds { return baseImage }
+            return croppedImage(in: exportRect)
+        }
 
         let outputWidth = max(1, Int(exportRect.width.rounded()))
         let outputHeight = max(1, Int(exportRect.height.rounded()))
@@ -312,9 +314,9 @@ final class CanvasState {
             data: nil,
             width: outputWidth,
             height: outputHeight,
-            bitsPerComponent: baseImage.bitsPerComponent,
+            bitsPerComponent: 8,
             bytesPerRow: 0,
-            space: baseImage.colorSpace ?? CGColorSpaceCreateDeviceRGB(),
+            space: ImageUtils.outputColorSpace(for: [baseImage]),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
 

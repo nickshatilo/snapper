@@ -69,7 +69,7 @@ final class RectangleAnnotation: Annotation {
     }
 
     func duplicate() -> any Annotation {
-        RectangleAnnotation(
+        let copy = RectangleAnnotation(
             id: id,
             rect: rect,
             strokeColor: strokeColor,
@@ -78,6 +78,9 @@ final class RectangleAnnotation: Annotation {
             cornerRadius: cornerRadius,
             rotationDegrees: rotationDegrees
         )
+        copy.zOrder = zOrder
+        copy.isVisible = isVisible
+        return copy
     }
 
     private var rotationRadians: CGFloat {

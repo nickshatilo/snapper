@@ -187,7 +187,7 @@ final class ArrowAnnotation: Annotation {
     }
 
     func duplicate() -> any Annotation {
-        ArrowAnnotation(
+        let copy = ArrowAnnotation(
             id: id,
             start: start,
             end: end,
@@ -195,5 +195,8 @@ final class ArrowAnnotation: Annotation {
             strokeWidth: strokeWidth,
             style: style
         )
+        copy.zOrder = zOrder
+        copy.isVisible = isVisible
+        return copy
     }
 }

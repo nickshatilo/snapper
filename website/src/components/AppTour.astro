@@ -1,0 +1,111 @@
+---
+const features = [
+  {
+    id: "markup", title: "Mark up",
+    description: "Draw a curved arrow, add a label, or number the steps in a walkthrough.",
+    alt: "The annotation editor with a white arrow pointing to a lakeside cabin labeled “Meet here”.",
+    icon: "M4 20Q4 6 20 6M14 2l6 4-4 6",
+  },
+  {
+    id: "spotlight", title: "Spotlight",
+    description: "Draw a box around a button to keep it bright and dim everything else.",
+    alt: "Spotlight dims the Snapper homepage around the Download for Mac button.",
+    icon: "M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0",
+  },
+  {
+    id: "text", title: "Copy text",
+    description: "Drag over words in a screenshot and press ⌘C. Your Mac recognizes the text locally.",
+    alt: "The editor detects 31 text regions and highlights the words on the Snapper homepage.",
+    icon: "M4 8V4h16v4M12 4v16m-4 0h8",
+  },
+  {
+    id: "history", title: "History",
+    description: "Search by app, filename, or words in the image. Filter by capture mode to narrow it down.",
+    alt: "Capture History with a search field, capture filter, and six previews in a grid.",
+    icon: "M3 5v5h5M3 10a9 9 0 1 1 1 7M12 7v5l3 2",
+  },
+];
+---
+
+<fieldset aria-label="Explore the Mac app">
+  {features.map(({ id, title, description, alt, icon }, index) => (
+    <div class="feature">
+      <label>
+        <span class="title">
+          <input type="radio" name="feature" checked={index === 0} aria-label={title} aria-describedby={`about-${id}`} />
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d={icon} />
+          </svg>
+          {title}
+        </span>
+        <span class="description" id={`about-${id}`}>{description}</span>
+      </label>
+      <a href={`/app/${id}.webp`} aria-label={`View ${title} screenshot at full size. ${alt}`}>
+        <img src={`/app/${id}.webp`} alt={alt} loading="lazy" decoding="async" />
+      </a>
+    </div>
+  ))}
+</fieldset>
+
+<style>
+  fieldset {
+    display: grid;
+    grid-template-columns: minmax(280px, 32%) 1fr;
+    grid-template-rows: repeat(4, auto);
+    column-gap: 6%;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+  .feature { display: contents; }
+  label { grid-column: 1; padding-left: 18px; border-left: 2px solid var(--line); cursor: pointer; }
+  .title {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 46px;
+    font-weight: 600;
+    font-size: 20px;
+    letter-spacing: -.035em;
+    cursor: pointer;
+  }
+  input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+  .title:has(:focus-visible) { outline: 3px solid var(--blue); outline-offset: 3px; }
+  .description { display: block; color: var(--muted); text-wrap: pretty; padding-bottom: 16px; }
+  label:has(:checked) .title { color: var(--blue); }
+  label:has(:checked) { border-color: var(--blue); }
+  a {
+    display: none;
+    grid-area: 1 / 2 / -1;
+    align-self: center;
+    aspect-ratio: 4 / 3;
+    width: 100%;
+    min-width: 0;
+    cursor: zoom-in;
+  }
+  .feature:has(:checked) a { display: block; }
+  img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    filter: drop-shadow(0 2px 3px #11162112) drop-shadow(0 14px 22px #1116211a);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    label:hover .title { color: var(--blue); }
+  }
+  @media (max-width: 900px) {
+    fieldset { grid-template: auto auto auto / repeat(4, 1fr); gap: 8px; }
+    label { display: contents; }
+    .title { grid-column: auto; justify-content: center; padding: 0; font-size: 16px; border: 0; border-radius: 12px; }
+    label:has(:checked) .title { background: var(--active); color: var(--active-ink); }
+    .description { visibility: hidden; grid-area: 2 / 1 / auto / -1; text-align: center; text-wrap: balance; padding: 10px 0; align-self: center; }
+    label:has(:checked) .description { visibility: visible; }
+    a { grid-area: 3 / 1 / auto / -1; }
+  }
+  @media (max-width: 560px) {
+    fieldset { grid-template-columns: 1fr 1fr; }
+    .description { grid-row: 3; }
+    a { grid-row: 4; }
+  }
+</style>

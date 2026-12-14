@@ -27,6 +27,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Hosted tests must not start global shortcuts, run retention on the
+        // user's history, or restore their floating screenshots.
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         // NSApp.terminate is deferred to the next run-loop pass, so a
         // duplicate instance must not construct status items or event taps.
         guard ensureSingleInstance() else { return }
@@ -116,15 +119,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        guard hotkeyManager != nil else { return }
         // Retry enabling global hotkeys after users grant accessibility permission.
         hotkeyManager?.start()
         enforceReachability()
     }
 
     private func ensureSingleInstance() -> Bool {
-        // The unit-test host must not terminate itself when a regular Snapper
-        // instance is already running.
-        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return true }
         guard let bundleIdentifier = Bundle.main.bundleIdentifier else { return true }
         let currentPID = ProcessInfo.processInfo.processIdentifier
         let runningApps = NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier)
@@ -223,18 +224,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let info = notification.object as? CaptureCompletedInfo,
                   let historyManager = self?.historyManager else { return }
 
+            // Enqueue the insert before Quick Access can save or delete this
+            // record. The capture worker has already written its thumbnail.
+            historyManager.saveCapture(
+                result: info.result,
+                savedURL: info.savedURL,
+                thumbnailURL: info.thumbnailURL,
+                recordID: info.recordID,
+                fileSize: info.fileSize
+            )
             DispatchQueue.global(qos: .utility).async {
-                let thumbnailURL = info.thumbnail.flatMap { historyManager.saveThumbnail($0, for: info.recordID) }
-                historyManager.saveCapture(
-                    result: info.result,
-                    savedURL: info.savedURL,
-                    thumbnailURL: thumbnailURL,
-                    recordID: info.recordID,
-                    fileSize: info.fileSize
-                )
                 historyManager.indexText(in: info.result.image, for: info.recordID)
             }
-            self?.applyHistoryRetention()
         }
         observerTokens.append(captureCompletedToken)
 
@@ -280,7 +281,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             newWindow.title = "Settings"
             newWindow.styleMask = [.titled, .closable, .miniaturizable]
             newWindow.isReleasedWhenClosed = false
-            newWindow.setContentSize(NSSize(width: 680, height: 520))
+            newWindow.setContentSize(NSSize(width: 740, height: 520))
             newWindow.center()
             settingsWindow = newWindow
             window = newWindow

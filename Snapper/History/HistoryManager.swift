@@ -141,6 +141,7 @@ final class HistoryManager {
         }
 
         let captureType = result.mode.rawValue
+        let timestamp = result.timestamp
         let width = result.width
         let height = result.height
         let filePath = savedURL?.path ?? ""
@@ -150,6 +151,7 @@ final class HistoryManager {
         DispatchQueue.main.async { [modelContainer] in
             let record = CaptureRecord(
                 id: recordID,
+                timestamp: timestamp,
                 captureType: captureType,
                 width: width,
                 height: height,
@@ -235,7 +237,7 @@ final class HistoryManager {
         return try? modelContainer.mainContext.fetch(descriptor).first
     }
 
-    func saveThumbnail(_ image: CGImage, for recordID: UUID) -> URL? {
+    static func saveThumbnail(_ image: CGImage, for recordID: UUID) -> URL? {
         let url = Constants.App.historyDirectory
             .appendingPathComponent("thumbnails")
             .appendingPathComponent("\(recordID.uuidString).png")
@@ -248,6 +250,7 @@ final class HistoryManager {
         if ImageUtils.save(image, to: url, format: .png) {
             return url
         }
+        try? FileManager.default.removeItem(at: url)
         return nil
     }
 
@@ -281,38 +284,27 @@ final class HistoryManager {
     }
 
     func delete(recordID: UUID) {
-        DispatchQueue.main.async { [modelContainer] in
-            let predicate = #Predicate<CaptureRecord> { $0.id == recordID }
-            let descriptor = FetchDescriptor<CaptureRecord>(predicate: predicate)
-            guard let record = try? modelContainer.mainContext.fetch(descriptor).first else { return }
+        delete(matching: #Predicate<CaptureRecord> { $0.id == recordID })
+    }
 
-            Self.removeManagedFiles(for: record)
-            modelContainer.mainContext.delete(record)
-            try? modelContainer.mainContext.save()
-            NotificationCenter.default.post(name: .historyDidChange, object: nil)
-        }
+    func delete(recordIDs: Set<UUID>) {
+        guard !recordIDs.isEmpty else { return }
+        let ids = Array(recordIDs)
+        delete(matching: #Predicate<CaptureRecord> { ids.contains($0.id) })
     }
 
     func deleteOlderThan(days: Int) {
-        guard days > 0 else { return }
-        let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: Date())!
-        DispatchQueue.main.async { [modelContainer] in
-            let predicate = #Predicate<CaptureRecord> { $0.timestamp < cutoff }
-            let descriptor = FetchDescriptor<CaptureRecord>(predicate: predicate)
-            guard let records = try? modelContainer.mainContext.fetch(descriptor), !records.isEmpty else { return }
-
-            for record in records {
-                Self.removeManagedFiles(for: record)
-                modelContainer.mainContext.delete(record)
-            }
-            try? modelContainer.mainContext.save()
-            NotificationCenter.default.post(name: .historyDidChange, object: nil)
-        }
+        guard days > 0, let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: Date()) else { return }
+        delete(matching: #Predicate<CaptureRecord> { $0.timestamp < cutoff })
     }
 
     func clearAll() {
+        delete(matching: nil)
+    }
+
+    private func delete(matching predicate: Predicate<CaptureRecord>?) {
         DispatchQueue.main.async { [modelContainer] in
-            let descriptor = FetchDescriptor<CaptureRecord>()
+            let descriptor = FetchDescriptor<CaptureRecord>(predicate: predicate)
             guard let records = try? modelContainer.mainContext.fetch(descriptor), !records.isEmpty else { return }
 
             for record in records {

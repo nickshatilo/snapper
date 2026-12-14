@@ -103,3 +103,25 @@ test("keyboard mode switching and delayed capture", async ({ page }) => {
   await expect(page.locator(".save")).toHaveText("Save TXT ↓", { timeout: 6500 });
   await expect(page.locator(".text-result")).toHaveText("Alpine lake");
 });
+
+test("Mac app tour switches screenshots without moving the page", async ({ page, hasTouch }) => {
+  await page.getByRole("link", { name: "Features" }).click();
+  const tour = page.getByRole("group", { name: "Explore the Mac app" });
+  const image = tour.locator("img:visible");
+  const start = await tour.boundingBox();
+  for (const [title, file] of [
+    ["Mark up", "markup"], ["Spotlight", "spotlight"], ["Copy text", "text"], ["History", "history"],
+  ]) {
+    const radio = tour.getByRole("radio", { name: title });
+    if (hasTouch) await radio.tap();
+    else if (file !== "markup") await page.keyboard.press("ArrowRight");
+    else await radio.focus();
+    await expect(radio).toBeChecked();
+    await expect(image).toHaveAttribute("src", `/app/${file}.webp`);
+    await expect(tour.getByRole("link")).toHaveAttribute("href", `/app/${file}.webp`);
+    await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+    await image.evaluate((img: HTMLImageElement) => img.decode());
+    expect((await tour.boundingBox())!.height).toBe(start!.height);
+  }
+  await expect(page.locator("#area")).toBeChecked();
+});

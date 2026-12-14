@@ -28,6 +28,7 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
     private var annotationMarqueeBasePrimaryID: UUID?
     private var contextMenuAnnotationID: UUID?
     private var hoverImagePoint: CGPoint?
+    private var drawnRotationHandle: RotationHandle?
     private var annotationEditSession: AnnotationEditSession?
     private var inlineTextEditSession: InlineTextEditSession?
     private var suppressInlineTextEndHandling = false
@@ -49,6 +50,11 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         let originalFrame: CGRect
         let startPoint: CGPoint
         let mode: Mode
+    }
+
+    private struct RotationHandle: Equatable {
+        let rect: CGRect
+        let isHovering: Bool
     }
 
     private struct SingleSelectionContext {
@@ -180,6 +186,7 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
             drawTextSelectionOverlay(in: context, imageRect: imageRect)
         }
 
+        drawnRotationHandle = nil
         if toolManager.currentTool != .ocr {
             drawAnnotationSelectionOverlay(in: context)
             drawAnnotationMarqueeOverlay(in: context)
@@ -503,15 +510,20 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         super.mouseMoved(with: event)
         let viewPoint = convert(event.locationInWindow, from: nil)
         hoverImagePoint = imagePoint(from: viewPoint)
-        guard toolManager.currentTool == .textSelect else { return }
+        // The rotation handle is the only canvas content that changes on
+        // hover. Compare against what was actually drawn, even if AppKit
+        // coalesced several mouse events before the next display pass.
+        guard toolManager.currentTool != .ocr, inlineTextEditSession == nil,
+              let selection = singleSelectionContext(),
+              AnnotationGeometry.supportsRotation(selection.annotation),
+              visibleRotationHandle(for: selection) != drawnRotationHandle else { return }
         needsDisplay = true
     }
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         hoverImagePoint = nil
-        guard toolManager.currentTool == .textSelect else { return }
-        needsDisplay = true
+        if drawnRotationHandle != nil { needsDisplay = true }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -983,6 +995,8 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
     }
 
     private func synchronizeAnnotationSelectionState() {
+        guard !selectedAnnotationIDs.isEmpty || !canvasState.selectedAnnotationIDs.isEmpty
+                || canvasState.selectedAnnotationID != nil else { return }
         let validIDs = Set(canvasState.annotations.map(\.id))
         if !canvasState.selectedAnnotationIDs.isEmpty {
             selectedAnnotationIDs.formUnion(canvasState.selectedAnnotationIDs)
@@ -1006,7 +1020,9 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         if selectedAnnotationIDs.isEmpty {
             canvasState.selectedAnnotationID = nil
         }
-        canvasState.selectedAnnotationIDs = selectedAnnotationIDs
+        if canvasState.selectedAnnotationIDs != selectedAnnotationIDs {
+            canvasState.selectedAnnotationIDs = selectedAnnotationIDs
+        }
     }
 
     private func setSelectedAnnotationIDs(_ ids: Set<UUID>, primaryID: UUID?) {
@@ -1521,6 +1537,7 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
               let rotationHandle = visibleRotationHandle(for: selection) else {
             return
         }
+        drawnRotationHandle = rotationHandle
 
         context.setFillColor(
             (rotationHandle.isHovering ? accent.withAlphaComponent(0.95) : accent.withAlphaComponent(0.8))
@@ -1552,27 +1569,27 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         return nil
     }
 
-    private func visibleRotationHandle(for selection: SingleSelectionContext) -> (rect: CGRect, isHovering: Bool)? {
+    private func visibleRotationHandle(for selection: SingleSelectionContext) -> RotationHandle? {
         let annotationID = selection.id
         let frame = selection.frame
         let hoverPoint = currentMouseImagePoint().map { selection.localPoint($0) }
         if let session = annotationEditSession,
            session.annotationID == annotationID,
            case .rotate(_, _, _, let corner) = session.mode {
-            return (rotationHandleRect(for: frame, corner: corner, includeExpandedHitArea: false), true)
+            return RotationHandle(rect: rotationHandleRect(for: frame, corner: corner, includeExpandedHitArea: false), isHovering: true)
         }
 
         if let hoveredRotationCorner = hoveredRotationHandleCorner(at: hoverPoint, for: frame) {
-            return (
-                rotationHandleRect(for: frame, corner: hoveredRotationCorner, includeExpandedHitArea: false),
-                true
+            return RotationHandle(
+                rect: rotationHandleRect(for: frame, corner: hoveredRotationCorner, includeExpandedHitArea: false),
+                isHovering: true
             )
         }
 
         if let hoveredCorner = hoveredResizeCorner(at: hoverPoint, for: frame) {
-            return (
-                rotationHandleRect(for: frame, corner: hoveredCorner, includeExpandedHitArea: false),
-                false
+            return RotationHandle(
+                rect: rotationHandleRect(for: frame, corner: hoveredCorner, includeExpandedHitArea: false),
+                isHovering: false
             )
         }
 

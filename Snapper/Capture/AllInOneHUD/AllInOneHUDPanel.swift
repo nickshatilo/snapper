@@ -35,21 +35,20 @@ final class AllInOneHUDPanel {
             ?? NSScreen.main
         guard let screen else { return }
 
-        let view = AllInOneHUDView { [weak self] in
+        let palette = CapturePalette { [weak self] in
             self?.dismiss()
         }
-        let hostingView = NSHostingView(rootView: view)
+        let hostingView = NSHostingView(rootView: AllInOneHUDView(palette: palette))
 
-        let panelWidth: CGFloat = 480
-        let panelHeight: CGFloat = 80
-        let panelX = screen.frame.midX - panelWidth / 2
+        let size = hostingView.fittingSize
+        let panelX = screen.visibleFrame.midX - size.width / 2
         let panelY = screen.visibleFrame.minY + 40
 
         let newPanel = AllInOneHUDNSPanel(
-            contentRect: NSRect(x: panelX, y: panelY, width: panelWidth, height: panelHeight),
+            contentRect: NSRect(x: panelX, y: panelY, width: size.width, height: size.height),
             // No .closable: a traffic-light button would overlap the first mode
             // button. Dismiss with Escape or by toggling the HUD hotkey/menu item.
-            styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView],
+            styleMask: [.nonactivatingPanel, .borderless],
             backing: .buffered,
             defer: true
         )
@@ -59,6 +58,7 @@ final class AllInOneHUDPanel {
         newPanel.onCancel = { [weak self] in
             self?.dismiss()
         }
+        newPanel.onKey = palette.handleKey
         newPanel.level = .floating
         newPanel.isFloatingPanel = true
         newPanel.hidesOnDeactivate = false
@@ -77,11 +77,14 @@ final class AllInOneHUDPanel {
         guard let panel else { return }
         self.panel = nil
         panel.onCancel = nil
+        panel.onKey = nil
         panel.orderOut(nil)
     }
 }
 
 private final class AllInOneHUDNSPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    var onKey: ((NSEvent) -> Bool)?
     var onCancel: (() -> Void)?
 
     override func cancelOperation(_ sender: Any?) {
@@ -91,7 +94,7 @@ private final class AllInOneHUDNSPanel: NSPanel {
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { // Escape
             onCancel?()
-        } else {
+        } else if onKey?(event) != true {
             super.keyDown(with: event)
         }
     }

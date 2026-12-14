@@ -40,10 +40,13 @@ final class SpotlightAnnotation: Annotation {
     }
 
     func duplicate() -> any Annotation {
-        SpotlightAnnotation(
+        let copy = SpotlightAnnotation(
             id: id,
             rect: rect,
             dimOpacity: dimOpacity
         )
+        copy.zOrder = zOrder
+        copy.isVisible = isVisible
+        return copy
     }
 }

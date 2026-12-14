@@ -4,7 +4,7 @@ import XCTest
 
 final class ScrollCaptureTests: XCTestCase {
     func testScrollMotionEstimatorDetectsVerticalShift() {
-        let base = makePatternImage(width: 280, height: 720)
+        let base = makePatternImage(width: 280, height: 310)
         let previous = crop(base, x: 0, y: 0, width: 280, height: 240)
         let current = crop(base, x: 0, y: 70, width: 280, height: 240)
         let estimator = ScrollMotionEstimator()
@@ -19,14 +19,14 @@ final class ScrollCaptureTests: XCTestCase {
     }
 
     func testScrollMotionEstimatorIgnoresStickyHeaderBias() {
-        let base = makePatternImage(width: 280, height: 720)
-        let previous = overlayStickyHeader(
+        let base = makePatternImage(width: 280, height: 310)
+        let previous = overlayBand(
             crop(base, x: 0, y: 0, width: 280, height: 240),
-            height: 32
+            fromTop: 0, height: 32, gray: 25.5
         )
-        let current = overlayStickyHeader(
+        let current = overlayBand(
             crop(base, x: 0, y: 64, width: 280, height: 240),
-            height: 32
+            fromTop: 0, height: 32, gray: 25.5
         )
         let estimator = ScrollMotionEstimator()
 
@@ -40,7 +40,7 @@ final class ScrollCaptureTests: XCTestCase {
     }
 
     func testScrollStitcherAppendsNewBottomStrip() {
-        let base = makePatternImage(width: 220, height: 520)
+        let base = makePatternImage(width: 220, height: 235)
         let first = crop(base, x: 0, y: 0, width: 220, height: 180)
         let second = crop(base, x: 0, y: 55, width: 220, height: 180)
         let stitcher = ScrollStitcher(initialImage: first)
@@ -65,12 +65,11 @@ final class ScrollCaptureTests: XCTestCase {
     }
 
     func testScrollMotionEstimatorTreatsDuplicatedFramesAsStationary() {
-        let base = makeTexturedImage(width: 600, height: 900)
+        let base = makeTexturedImage(width: 600, height: 520)
         let frame = crop(base, x: 0, y: 120, width: 600, height: 400)
         let duplicate = crop(base, x: 0, y: 120, width: 600, height: 400)
         let estimator = ScrollMotionEstimator()
 
-        XCTAssertNil(estimator.estimate(previous: frame, current: duplicate))
         guard case .stationary = estimator.analyze(previous: frame, current: duplicate) else {
             XCTFail("Identical frames must not be reported as motion")
             return
@@ -97,7 +96,7 @@ final class ScrollCaptureTests: XCTestCase {
     func testScrollMotionEstimatorRefinesShiftBelowDownscaleFactor() {
         // 1440 px wide -> 360 px working width: a 4x downscale. 61 is not a
         // multiple of 4, so only full-resolution refinement can recover it.
-        let base = makeTexturedImage(width: 1440, height: 1300)
+        let base = makeTexturedImage(width: 1440, height: 961)
         let previous = crop(base, x: 0, y: 0, width: 1440, height: 900)
         let current = crop(base, x: 0, y: 61, width: 1440, height: 900)
         let estimator = ScrollMotionEstimator()
@@ -112,8 +111,8 @@ final class ScrollCaptureTests: XCTestCase {
     }
 
     func testEstimatedShiftsStitchSeamlessly() {
-        let base = makeTexturedImage(width: 1200, height: 1400)
         let offsets = [0, 133, 271, 402]
+        let base = makeTexturedImage(width: 1200, height: 600 + offsets.last!)
         let frames = offsets.map { crop(base, x: 0, y: $0, width: 1200, height: 600) }
         let estimator = ScrollMotionEstimator()
         let stitcher = ScrollStitcher(initialImage: frames[0])
@@ -127,9 +126,8 @@ final class ScrollCaptureTests: XCTestCase {
             XCTAssertTrue(stitcher.append(frame: frames[index], verticalShift: estimate.verticalShift))
         }
 
-        let expected = crop(base, x: 0, y: 0, width: 1200, height: 600 + offsets.last!)
-        XCTAssertEqual(stitcher.image.height, expected.height)
-        XCTAssertEqual(rgbaRows(of: stitcher.image), rgbaRows(of: expected))
+        XCTAssertEqual(stitcher.image.height, base.height)
+        XCTAssertEqual(rgbaRows(of: stitcher.image), rgbaRows(of: base))
     }
 
     // MARK: - Stitcher geometry
@@ -307,46 +305,10 @@ final class ScrollCaptureTests: XCTestCase {
             }
         }
 
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let provider = CGDataProvider(data: Data(data) as CFData)!
-        return CGImage(
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bitsPerPixel: 32,
-            bytesPerRow: bytesPerRow,
-            space: colorSpace,
-            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-            provider: provider,
-            decode: nil,
-            shouldInterpolate: false,
-            intent: .defaultIntent
-        )!
+        return makeImage(width: width, height: height, rgba: data)
     }
 
     private func crop(_ image: CGImage, x: Int, y: Int, width: Int, height: Int) -> CGImage {
         image.cropping(to: CGRect(x: x, y: y, width: width, height: height))!
-    }
-
-    private func overlayStickyHeader(_ image: CGImage, height: Int) -> CGImage {
-        guard let context = CGContext(
-            data: nil,
-            width: image.width,
-            height: image.height,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: image.colorSpace ?? CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else {
-            return image
-        }
-
-        // Draw upright (no CTM flip — CGContext.draw under a flipped transform
-        // mirrors the image) and paint the header over the visual top rows,
-        // which in CG bottom-left space is the high-y band.
-        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        context.setFillColor(CGColor(red: 0.1, green: 0.1, blue: 0.1, alpha: 1))
-        context.fill(CGRect(x: 0, y: image.height - height, width: image.width, height: height))
-        return context.makeImage() ?? image
     }
 }

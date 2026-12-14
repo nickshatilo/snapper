@@ -2,9 +2,26 @@ import AppKit
 import SwiftUI
 
 enum PasteboardHelper {
-    /// Copies the image as both TIFF and PNG. `scale` is the source display's
-    /// backing scale; it sets the bitmap's point size so retina captures paste
-    /// at their on-screen size instead of 2x.
+    /// Encode off the main thread for captures. Matching file exports use
+    /// these same bytes, including the display scale in the DPI metadata.
+    struct ImageData: Sendable {
+        let tiff: Data?
+        let png: Data?
+
+        init(_ image: CGImage, scale: CGFloat) {
+            tiff = ImageUtils.encodedData(image, format: .tiff, scale: scale)
+            png = ImageUtils.encodedData(image, format: .png, scale: scale)
+        }
+
+        func data(for format: ImageFormat) -> Data? {
+            switch format {
+            case .png: return png
+            case .tiff: return tiff
+            case .jpeg: return nil
+            }
+        }
+    }
+
     @discardableResult
     static func copyImage(
         _ image: CGImage,
@@ -12,27 +29,28 @@ enum PasteboardHelper {
         showsConfirmation: Bool = false,
         confirmationScreen: NSScreen? = nil
     ) -> Bool {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
+        copyImage(ImageData(image, scale: scale), showsConfirmation: showsConfirmation, confirmationScreen: confirmationScreen)
+    }
 
-        let bitmapRep = NSBitmapImageRep(cgImage: image)
-        if scale > 0 {
-            bitmapRep.size = NSSize(
-                width: CGFloat(image.width) / scale,
-                height: CGFloat(image.height) / scale
-            )
-        }
-
+    @discardableResult
+    static func copyImage(
+        _ image: ImageData,
+        to pasteboard: NSPasteboard = .general,
+        showsConfirmation: Bool = false,
+        confirmationScreen: NSScreen? = nil
+    ) -> Bool {
         // A single pasteboard item carries both representations; setting data
         // on NSPasteboard directly requires the type to have been declared and
         // silently drops it otherwise.
         let item = NSPasteboardItem()
-        if let tiffData = bitmapRep.representation(using: .tiff, properties: [:]) {
+        if let tiffData = image.tiff {
             item.setData(tiffData, forType: .tiff)
         }
-        if let pngData = bitmapRep.representation(using: .png, properties: [:]) {
+        if let pngData = image.png {
             item.setData(pngData, forType: .png)
         }
+        guard !item.types.isEmpty else { return false }
+        pasteboard.clearContents()
         return finishCopy(
             pasteboard.writeObjects([item]),
             showsConfirmation: showsConfirmation,

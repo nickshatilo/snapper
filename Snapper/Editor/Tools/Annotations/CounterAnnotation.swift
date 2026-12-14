@@ -54,12 +54,15 @@ final class CounterAnnotation: Annotation {
     }
 
     func duplicate() -> any Annotation {
-        CounterAnnotation(
+        let copy = CounterAnnotation(
             id: id,
             position: position,
             value: value,
             style: style,
             color: color
         )
+        copy.zOrder = zOrder
+        copy.isVisible = isVisible
+        return copy
     }
 }

@@ -1,6 +1,6 @@
 # Snapper
 
-Open-source screenshot tool for macOS. Aims for local feature parity with CleanShot X — no cloud, no subscriptions.
+Open-source screenshot tool for macOS. Capture, annotate and search screenshots locally, without an account or subscription.
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-blue)
 ![Swift](https://img.shields.io/badge/Swift-5.9-orange)
@@ -11,9 +11,9 @@ Open-source screenshot tool for macOS. Aims for local feature parity with CleanS
 
 **Capture Modes**
 - **Fullscreen** — every connected display, composed into one image
-- **Area Selection** — crosshair with live pixel dimensions, optional magnifier loupe and frozen screen
+- **Area Selection** — crosshair with live pixel dimensions, optional magnifier and frozen screen. Hold Space while dragging to move the frame, then release Space to keep resizing.
 - **Window Capture** — hover-to-highlight, optional window shadow
-- **All-in-One HUD** — pick any mode from a single overlay (like ⌘⇧5)
+- **All-in-One HUD** — open the palette with ⌘⇧5. Press 1–5 for Area, Screen, Window, Scroll or Text. Choose an optional delay, then press Return to capture or Escape to cancel.
 - **Scrolling Capture** — auto-scroll and stitch long content
 - **OCR** — select area, extract text on-device via Apple Vision (copied to clipboard)
 - **Self-Timer** — 3/5/10 second countdown on any capture mode from the HUD, Esc to cancel
@@ -35,7 +35,7 @@ Open-source screenshot tool for macOS. Aims for local feature parity with CleanS
 
 **History**
 - Local SQLite database via SwiftData
-- Browse, search by OCR text, filter by capture type
+- Search by recognized text, app or filename with ⌘F, filter by capture type, and remove entries without deleting saved files
 - Configurable retention
 
 **Other**
@@ -91,6 +91,20 @@ Snapper needs two permissions on first launch:
 
 Window, scrolling, OCR and timer capture and the desktop-icons toggle have no
 shortcut by default. Assign or change any of them in Settings → Shortcuts.
+
+## Website verification
+
+Run the following from the repository root with Node 22. The browser tests load the built files directly, exercise the capture demo in Chromium and WebKit, and verify downloaded files.
+
+```bash
+cd website
+npm ci
+npm run build
+npx playwright install --only-shell chromium webkit
+npm test
+```
+
+The sample uses bundled photos and prepared text captions. It does not request screen access. The Mac app uses Vision to recognize text on-device.
 
 ## Contributing
 

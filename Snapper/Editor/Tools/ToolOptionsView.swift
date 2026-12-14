@@ -4,7 +4,6 @@ import SwiftUI
 struct ToolOptionsView: View {
     @Bindable var canvasState: CanvasState
     @Bindable var toolManager: ToolManager
-    @State private var hoveredTool: ToolType?
     private let textSizeRange: ClosedRange<CGFloat> = 8...240
 
     private enum AnnotationSelectionMode {
@@ -15,13 +14,13 @@ struct ToolOptionsView: View {
     }
 
     var body: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 10) {
             switch primaryGroup {
             case .mouse:
                 switch selectionMode {
                 case .none:
                     Label(
-                        "Mouse mode: select, move, resize, and double-click text to edit.",
+                        "Select or drag to move. Double-click text to edit.",
                         systemImage: "cursorarrow"
                     )
                     .font(.caption)
@@ -46,12 +45,12 @@ struct ToolOptionsView: View {
                 }
 
             case .ocr:
-                Label("OCR mode: drag over text and press Cmd+C to copy.", systemImage: "text.viewfinder")
+                Label("Drag over text, then press ⌘C to copy.", systemImage: "text.viewfinder")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
             case .hand:
-                Label("Hand mode: drag to pan around the image.", systemImage: "hand.draw")
+                Label("Drag to pan around the image.", systemImage: "hand.draw")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -93,7 +92,7 @@ struct ToolOptionsView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Slider(value: $toolManager.cornerRadius, in: 0...30)
-                            .frame(width: 80)
+                            .frame(width: 62)
                     }
 
                 case .ellipse:
@@ -126,6 +125,12 @@ struct ToolOptionsView: View {
                         Slider(value: $toolManager.blurIntensity, in: 1...50)
                             .frame(width: 100)
                     }
+
+                case .spotlight:
+                    Slider(value: $toolManager.spotlightDimOpacity, in: 0.1...0.9) {
+                        Text("Dim background")
+                    }
+                    .frame(width: 220)
 
                 case .pixelate:
                     HStack(spacing: 4) {
@@ -978,13 +983,10 @@ struct ToolOptionsView: View {
         )
     }
 
-    private func colorControls(_ colorBinding: Binding<NSColor>, label: String = "Color:") -> some View {
-        HStack(spacing: 8) {
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            InlineColorPickerButton(selectedColor: colorBinding)
-        }
+    private func colorControls(_ colorBinding: Binding<NSColor>, label: String = "Color") -> some View {
+        InlineColorPickerButton(selectedColor: colorBinding)
+            .accessibilityLabel(label)
+            .help(label)
     }
 
     private var strokeWidthControls: some View {
@@ -1026,7 +1028,8 @@ struct ToolOptionsView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Slider(value: value, in: range, step: 1)
-                .frame(width: 100)
+                .frame(width: 76)
+                .accessibilityLabel(label)
             TextField(
                 "",
                 value: numericInputBinding(for: value, in: range),
@@ -1034,7 +1037,8 @@ struct ToolOptionsView: View {
             )
             .textFieldStyle(.roundedBorder)
             .multilineTextAlignment(.trailing)
-            .frame(width: 52)
+            .frame(width: 40)
+            .accessibilityLabel(label)
         }
     }
 
@@ -1052,55 +1056,20 @@ struct ToolOptionsView: View {
     }
 
     private func iconToolPicker(group: PrimaryToolGroup) -> some View {
-        let availableTools = ToolType.tools(for: group)
-        return HStack(spacing: 6) {
-            ForEach(availableTools, id: \.self) { tool in
-                let isSelected = toolManager.currentTool == tool
-                let isHovered = hoveredTool == tool
-
+        HStack(spacing: 3) {
+            ForEach(ToolType.tools(for: group), id: \.self) { tool in
                 Button {
                     toolManager.currentTool = tool
                 } label: {
                     Image(systemName: tool.iconName)
-                        .font(.system(size: 12, weight: .semibold))
-                        .frame(width: 26, height: 24)
-                        .foregroundStyle(isSelected ? Color.white : Color.primary.opacity(isHovered ? 0.95 : 0.72))
-                        .background {
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(
-                                    LinearGradient(
-                                        colors: isSelected
-                                            ? [Color.accentColor.opacity(0.95), Color.accentColor.opacity(0.70)]
-                                            : [Color.primary.opacity(isHovered ? 0.14 : 0.09), Color.primary.opacity(isHovered ? 0.05 : 0.03)],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    )
-                                )
-                        }
-                        .overlay {
-                            if isHovered && !isSelected {
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .strokeBorder(Color.accentColor.opacity(0.30), lineWidth: 1)
-                            }
-                        }
-                        .shadow(color: isSelected ? Color.accentColor.opacity(0.30) : .clear, radius: 4, x: 0, y: 2)
+                        .font(.system(size: 14, weight: .medium))
+                        .frame(width: 32, height: 30)
                 }
-                .buttonStyle(.plain)
-                .help(tool.displayName)
-                .onHover { hovering in
-                    if hovering {
-                        hoveredTool = tool
-                    } else if hoveredTool == tool {
-                        hoveredTool = nil
-                    }
-                }
+                .buttonStyle(ToolButtonStyle(selected: toolManager.currentTool == tool))
+                .accessibilityLabel(tool.displayName)
+                .help("\(tool.displayName) (\(tool.shortcutKey))")
             }
         }
-        .padding(4)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Color.primary.opacity(0.04))
-        )
     }
 
     private var showsStrokeWidth: Bool {
@@ -1135,12 +1104,8 @@ struct ToolOptionsView: View {
         ))
 
         if toolManager.fillColor != nil {
-            HStack(spacing: 8) {
-                Text("Fill:")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                InlineColorPickerButton(selectedColor: fillColorBinding)
-            }
+            InlineColorPickerButton(selectedColor: fillColorBinding)
+                .accessibilityLabel("Fill color")
         }
     }
 

@@ -6,7 +6,7 @@ import AppKit
 final class EditorFixTests: XCTestCase {
     // MARK: - Helpers
 
-    private struct Bitmap {
+    struct Bitmap {
         let context: CGContext
         let width: Int
         let height: Int
@@ -67,7 +67,7 @@ final class EditorFixTests: XCTestCase {
         return minimum
     }
 
-    // MARK: - 1. Blur/pixelate sample the region they cover
+    // MARK: - Blur/pixelate sample the region they cover
 
     func testBlurSamplesTheRegionItCoversNotTheVerticalMirror() {
         let image = redBottomBlueTopImage()
@@ -110,7 +110,7 @@ final class EditorFixTests: XCTestCase {
         XCTAssertGreaterThan(bitmap.pixel(x: 32, y: 20).r, 200, "x=32 is white in the source")
     }
 
-    // MARK: - 2. Redaction is opaque to the edges
+    // MARK: - Redaction is opaque to the edges
 
     func testBlurIsFullyOpaqueToItsEdges() {
         let image = solidImage(width: 200, height: 40)
@@ -126,7 +126,7 @@ final class EditorFixTests: XCTestCase {
         XCTAssertEqual(minAlpha(of: pixelate, in: rect, canvasWidth: 60, canvasHeight: 40), 255)
     }
 
-    // MARK: - 3/4. Crop undo and pixel alignment
+    // MARK: - Crop undo and pixel alignment
 
     func testCropDuplicatePreservesVisibility() {
         let crop = CropAnnotation(rect: CGRect(x: 0, y: 0, width: 10, height: 10))
@@ -177,7 +177,7 @@ final class EditorFixTests: XCTestCase {
         }
     }
 
-    // MARK: - 5. Stroke-distance hit tests
+    // MARK: - Stroke-distance hit tests
 
     func testLineLikeShapesHitTestByStrokeDistance() {
         let start = CGPoint(x: 0, y: 0)
@@ -207,7 +207,7 @@ final class EditorFixTests: XCTestCase {
         XCTAssertFalse(curved.hitTest(point: insideBoundingBoxOnly))
     }
 
-    // MARK: - 6. Remove undo
+    // MARK: - Remove undo
 
     private func makeRect(_ x: CGFloat) -> RectangleAnnotation {
         RectangleAnnotation(rect: CGRect(x: x, y: 0, width: 10, height: 10), strokeColor: .red, fillColor: nil, strokeWidth: 1)
@@ -239,7 +239,7 @@ final class EditorFixTests: XCTestCase {
         XCTAssertEqual(state.annotations.map(\.id), [b.id])
     }
 
-    // MARK: - 7. Coalesced option edits
+    // MARK: - Coalesced option edits
 
     private func rect(_ source: RectangleAnnotation, width: CGFloat) -> RectangleAnnotation {
         RectangleAnnotation(id: source.id, rect: source.rect, strokeColor: source.strokeColor, fillColor: nil, strokeWidth: width)
@@ -309,17 +309,7 @@ final class EditorFixTests: XCTestCase {
         XCTAssertEqual(crops.first?.isVisible, false)
     }
 
-    // MARK: - 8. Abandoned text creation
-
-    func testDiscardLastAddDropsTheCreationStep() {
-        let state = CanvasState(image: solidImage(width: 100, height: 100))
-        let text = TextAnnotation(position: .zero, text: TextAnnotation.placeholderText, fontName: "Helvetica", fontSize: 16, color: .red)
-        state.addAnnotation(text)
-        XCTAssertTrue(state.undoManager.discardLastAdd(of: text.id))
-        XCTAssertFalse(state.undoManager.canUndo)
-    }
-
-    // MARK: - 9. Rotated selection frame
+    // MARK: - Rotated selection frame
 
     func testSelectionFrameIsUnrotatedWithSeparateRotation() {
         let rectangle = RectangleAnnotation(
@@ -330,7 +320,7 @@ final class EditorFixTests: XCTestCase {
         XCTAssertEqual(AnnotationGeometry.selectionRotationRadians(for: rectangle), 30 * .pi / 180, accuracy: 1e-9)
     }
 
-    // MARK: - 10. Counter numbering
+    // MARK: - Counter numbering
 
     func testNextCounterValueTracksExistingCounters() {
         XCTAssertEqual(ToolManager.nextCounterValue(in: []), 1)

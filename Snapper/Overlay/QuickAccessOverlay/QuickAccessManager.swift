@@ -76,20 +76,16 @@ final class QuickAccessManager {
             fileSize: info.fileSize,
             scale: info.result.scale
         )
-        withAnimation(.interactiveSpring(response: 0.4, dampingFraction: 0.86, blendDuration: 0.12)) {
-            captures.insert(capture, at: 0)
-            if captures.count > maxCaptures {
-                captures.removeLast(captures.count - maxCaptures)
-            }
+        captures.insert(capture, at: 0)
+        if captures.count > maxCaptures {
+            captures.removeLast(captures.count - maxCaptures)
         }
         showPanel()
     }
 
     func removeCapture(_ id: UUID) {
         captures.first { $0.id == id }?.invalidateCachedImage()
-        withAnimation(.interactiveSpring(response: 0.3, dampingFraction: 0.9, blendDuration: 0.08)) {
-            captures.removeAll { $0.id == id }
-        }
+        captures.removeAll { $0.id == id }
         if captures.isEmpty {
             hidePanel()
         } else {
@@ -163,10 +159,10 @@ final class QuickAccessManager {
         }
 
         let targetFrame = NSRect(origin: origin, size: targetSize)
-        if animated {
+        if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.24
-                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                context.duration = 0.16
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 panel.animator().setFrame(targetFrame, display: true)
             }
         } else {
@@ -249,7 +245,8 @@ struct QuickAccessCapture: Identifiable {
         }
         Self.loadedImageCache.setObject(
             CachedImage(image: cgImage, modificationDate: modificationDate),
-            forKey: cacheKey
+            forKey: cacheKey,
+            cost: cgImage.bytesPerRow * cgImage.height
         )
         return cgImage
     }
@@ -274,5 +271,10 @@ struct QuickAccessCapture: Identifiable {
         }
     }
 
-    private static let loadedImageCache = NSCache<NSString, CachedImage>()
+    private static let loadedImageCache: NSCache<NSString, CachedImage> = {
+        let cache = NSCache<NSString, CachedImage>()
+        cache.countLimit = 6
+        cache.totalCostLimit = 128 * 1024 * 1024
+        return cache
+    }()
 }

@@ -1,4 +1,5 @@
 ---
+import AppTour from "../components/AppTour.astro";
 import LiftPhoto from "../components/LiftPhoto.astro";
 import CaptureDemo from "../components/CaptureDemo.astro";
 
@@ -70,7 +71,7 @@ const dmg = "https://github.com/nickshatilo/snapper/releases/latest/download/Sna
     <header>
       <a href="/" class="brand"><img src="/mark.svg" alt="" width="38" height="38" />Snapper</a>
       <nav aria-label="Main">
-        <a href="#features">Features</a>
+        <a href="#tools">Features</a>
         <a href="#shortcuts">Shortcuts</a>
         <a href="https://github.com/nickshatilo/snapper">GitHub ↗</a>
         <button id="theme" type="button" aria-label="Switch color scheme">
@@ -113,27 +114,32 @@ const dmg = "https://github.com/nickshatilo/snapper/releases/latest/download/Sna
         <p>Use a sample photo below. Your screen stays private.</p>
         <CaptureDemo />
       </section>
-      <section class="workflow" id="tools">
+      <section id="tools">
+        <h2>After the shot.</h2>
+        <p>Click a capture thumbnail to open the editor, or drag it straight into a chat.</p>
+        <AppTour />
+      </section>
+      <section class="workflow">
         <div>
-          <h2>After the shot.</h2>
-          <p>Drag the thumbnail straight into a chat, or click it to open the editor.</p>
+          <h2>Make it yours.</h2>
+          <p>Change your shortcuts, where files go, and how long captures stay in history.</p>
         </div>
         <div>
           <details>
             <summary>Adjust a selection</summary>
             <p>On your Mac, hold Space while dragging to move the frame. Release Space to keep resizing. Open the palette with ⇧⌘5 and use keys 1–5 to choose a mode.</p>
           </details>
-          <details open>
-            <summary>Mark up a screenshot</summary>
-            <p>Point to a detail with an arrow, number a sequence of steps, or dim the background with Spotlight. Copy the result or save a separate file.</p>
+          <details>
+            <summary>Choose what gets saved</summary>
+            <p>Turn on automatic copying, save to a folder, or do both. Choose PNG, TIFF, or JPEG and set the JPEG quality in Capture settings.</p>
           </details>
           <details>
             <summary>Pin a reference</summary>
             <p>Keep a screenshot above your other windows. Resize it, adjust its opacity, or lock it in place while you work.</p>
           </details>
           <details>
-            <summary>Find a past capture</summary>
-            <p>Search local history by filename, app, or words in the screenshot. Choose how long to keep entries. Removing a history entry leaves the saved file on disk.</p>
+            <summary>Manage local history</summary>
+            <p>Set a retention period in History settings or select several captures to remove at once. Removing a history entry leaves the saved file on disk.</p>
           </details>
         </div>
       </section>
@@ -218,6 +224,9 @@ const dmg = "https://github.com/nickshatilo/snapper/releases/latest/download/Sna
   dl div, dt { gap: 9px; font-weight: 530; }
   dd { gap: 4px; }
   kbd { display: inline-grid; place-items: center; font: 500 15px system-ui, sans-serif; min-width: 26px; height: 26px; border-radius: 5px; background: var(--line); }
+  #tools { padding-block: clamp(48px, 6vw, 84px); border-top: 1px solid var(--line); }
+  #tools h2, #tools > p { text-align: center; }
+  #tools > p { margin-bottom: clamp(26px, 4vw, 48px); }
   #features { text-align: center; padding-block: clamp(48px, 6vw, 84px); }
   #features > p { margin-bottom: 30px; }
   .workflow { display: grid; grid-template-columns: 41% 55%; gap: 4%; padding-block: 54px; }

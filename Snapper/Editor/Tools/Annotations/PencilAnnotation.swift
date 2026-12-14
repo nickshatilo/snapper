@@ -10,7 +10,10 @@ final class PencilAnnotation: Annotation {
     let color: NSColor
     let strokeWidth: CGFloat
 
-    var boundingRect: CGRect {
+    // The points and stroke width never change after construction.
+    var boundingRect: CGRect { cachedBounds }
+
+    private lazy var cachedBounds: CGRect = {
         guard let first = points.first else { return .zero }
         var minX = first.x, maxX = first.x
         var minY = first.y, maxY = first.y
@@ -23,7 +26,13 @@ final class PencilAnnotation: Annotation {
         return CGRect(x: minX - strokeWidth, y: minY - strokeWidth,
                        width: maxX - minX + strokeWidth * 2,
                        height: maxY - minY + strokeWidth * 2)
-    }
+    }()
+
+    private lazy var cachedPath: CGPath = {
+        let path = CGMutablePath()
+        path.addLines(between: catmullRomSmooth(points))
+        return path
+    }()
 
     init(id: UUID = UUID(), points: [NSPoint], color: NSColor, strokeWidth: CGFloat) {
         self.id = id
@@ -41,19 +50,16 @@ final class PencilAnnotation: Annotation {
         context.setLineCap(.round)
         context.setLineJoin(.round)
 
-        // Catmull-Rom spline smoothing
-        let smoothed = catmullRomSmooth(points)
-        context.move(to: smoothed[0])
-        for i in 1..<smoothed.count {
-            context.addLine(to: smoothed[i])
-        }
+        context.addPath(cachedPath)
         context.strokePath()
         context.restoreGState()
     }
 
     private func catmullRomSmooth(_ pts: [NSPoint]) -> [NSPoint] {
         guard pts.count >= 4 else { return pts }
+        let steps = 4
         var result: [NSPoint] = [pts[0]]
+        result.reserveCapacity(1 + steps * (pts.count - 1))
 
         for i in 0..<pts.count - 1 {
             let p0 = pts[max(0, i - 1)]
@@ -61,7 +67,6 @@ final class PencilAnnotation: Annotation {
             let p2 = pts[min(pts.count - 1, i + 1)]
             let p3 = pts[min(pts.count - 1, i + 2)]
 
-            let steps = 4
             for step in 1...steps {
                 let t = CGFloat(step) / CGFloat(steps)
                 let t2 = t * t
@@ -89,11 +94,14 @@ final class PencilAnnotation: Annotation {
     }
 
     func duplicate() -> any Annotation {
-        PencilAnnotation(
+        let copy = PencilAnnotation(
             id: id,
             points: points,
             color: color,
             strokeWidth: strokeWidth
         )
+        copy.zOrder = zOrder
+        copy.isVisible = isVisible
+        return copy
     }
 }

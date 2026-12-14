@@ -18,7 +18,7 @@ struct CaptureThumbnailView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .overlay {
                     RoundedRectangle(cornerRadius: 10)
-                        .strokeBorder(Color.white.opacity(isHovering ? 0.28 : 0.12), lineWidth: 1)
+                        .strokeBorder(Color.white.opacity(isHovering ? 0.95 : 0.7), lineWidth: 1.5)
                 }
                 .shadow(color: Color.black.opacity(0.25), radius: 6, y: 2)
                 .contentShape(RoundedRectangle(cornerRadius: 10))
@@ -33,9 +33,7 @@ struct CaptureThumbnailView: View {
         .padding(.horizontal, 4)
         .padding(.vertical, 2)
         .onHover { hovering in
-            withAnimation(.easeInOut(duration: 0.15)) {
-                isHovering = hovering
-            }
+            isHovering = hovering
         }
         // SwiftUI's onDrag reports no drop result, and removing the capture
         // when the drag starts lost it on a cancelled drag (and tore down the
@@ -45,7 +43,7 @@ struct CaptureThumbnailView: View {
         }
         .transition(
             .asymmetric(
-                insertion: .offset(y: -12)
+                insertion: .offset(y: 8)
                     .combined(with: .opacity)
                     .combined(with: .scale(scale: 0.97, anchor: .top)),
                 removal: .offset(x: 20)
@@ -89,18 +87,27 @@ struct CaptureThumbnailView: View {
             OverlayIconButton(icon: "pencil", tooltip: "Edit") {
                 openInEditorAndDismiss()
             }
-            OverlayIconButton(icon: "trash", tooltip: "Delete") {
-                manager.removeCapture(capture.id)
-                if let url = capture.savedURL {
-                    // The Trash keeps an accidental click recoverable.
-                    try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
+            OverlayIconButton(icon: "trash", tooltip: capture.savedURL == nil ? "Discard capture" : "Move to Trash") {
+                if let url = capture.savedURL, FileManager.default.fileExists(atPath: url.path) {
+                    do {
+                        try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                    } catch {
+                        PasteboardHelper.showStatus("Couldn’t move to Trash", systemImage: "exclamationmark.triangle", on: manager.screen)
+                        return
+                    }
                 }
+                manager.removeCapture(capture.id)
                 NotificationCenter.default.post(name: .deleteHistoryRecord, object: capture.recordID)
+            }
+            if capture.savedURL != nil {
+                OverlayIconButton(icon: "xmark", tooltip: "Dismiss") {
+                    manager.removeCapture(capture.id)
+                }
             }
         }
         .padding(4)
-        .background(.ultraThinMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .background(.regularMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
         .padding(4)
     }
 
@@ -124,16 +131,16 @@ struct CaptureThumbnailView: View {
         let provider = NSItemProvider(object: nsImage)
         provider.suggestedName = "Snapper Screenshot"
 
-        if let tiffData = nsImage.tiffRepresentation,
-           let bitmap = NSBitmapImageRep(data: tiffData),
-           let pngData = bitmap.representation(using: .png, properties: [:]) {
-            provider.registerDataRepresentation(
-                forTypeIdentifier: UTType.png.identifier,
-                visibility: .all
-            ) { completion in
-                completion(pngData, nil)
-                return nil
+        // A cancelled drag or a target that accepts NSImage needs no PNG.
+        provider.registerDataRepresentation(forTypeIdentifier: UTType.png.identifier, visibility: .all) { completion in
+            DispatchQueue.global(qos: .userInitiated).async {
+                if let data = ImageUtils.encodedData(image, format: .png, scale: pointScale) {
+                    completion(data, nil)
+                } else {
+                    completion(nil, CocoaError(.fileWriteUnknown))
+                }
             }
+            return nil
         }
 
         return provider
@@ -192,22 +199,15 @@ private struct OverlayIconButton: View {
     let icon: String
     let tooltip: String
     let action: () -> Void
-    @State private var isHovering = false
 
     var body: some View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 11, weight: .semibold))
-                .frame(width: 24, height: 24)
-                .background(isHovering ? Color.white.opacity(0.28) : Color.black.opacity(0.26))
-                .clipShape(RoundedRectangle(cornerRadius: 5))
+                .frame(width: 28, height: 28)
         }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            withAnimation(.easeInOut(duration: 0.1)) {
-                isHovering = hovering
-            }
-        }
+        .buttonStyle(ToolButtonStyle(selected: false))
+        .accessibilityLabel(tooltip)
         .help(tooltip)
     }
 }

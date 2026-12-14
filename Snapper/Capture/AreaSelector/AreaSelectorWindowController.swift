@@ -65,6 +65,41 @@ struct FrozenScreenSnapshot {
     }
 }
 
+/// Keep drag direction across a move, even when the pointer hits a screen edge.
+struct AreaDrag {
+    private var anchor: CGPoint
+    private var corner: CGPoint
+    private var lastPointer: CGPoint
+    var moving = false
+
+    init(start: CGPoint) {
+        anchor = start
+        corner = start
+        lastPointer = start
+    }
+
+    var rect: CGRect {
+        CGRect(x: anchor.x, y: anchor.y, width: corner.x - anchor.x, height: corner.y - anchor.y).standardized
+    }
+
+    mutating func update(to point: CGPoint, within bounds: CGRect) {
+        let dx = point.x - lastPointer.x
+        let dy = point.y - lastPointer.y
+        lastPointer = point
+        if moving {
+            let x = min(max(dx, bounds.minX - rect.minX), bounds.maxX - rect.maxX)
+            let y = min(max(dy, bounds.minY - rect.minY), bounds.maxY - rect.maxY)
+            anchor.x += x
+            anchor.y += y
+            corner.x += x
+            corner.y += y
+        } else {
+            corner.x = min(max(corner.x + dx, bounds.minX), bounds.maxX)
+            corner.y = min(max(corner.y + dy, bounds.minY), bounds.maxY)
+        }
+    }
+}
+
 final class AreaSelectorWindowController {
     private var overlayWindows: [NSWindow] = []
     private var overlayViews: [AreaSelectorOverlayView] = []
@@ -76,8 +111,8 @@ final class AreaSelectorWindowController {
     /// Set by `close()` so a snapshot still in flight never presents overlays
     /// for a selector that has already been torn down.
     private var didClose = false
-    private var selectionStartInScreen: NSPoint?
-    private var selectionCurrentInScreen: NSPoint?
+    private var drag: AreaDrag?
+    private var displayBounds = CGRect.null
     private let completion: (AreaSelectionResult?) -> Void
     /// Screen contents captured before the overlays appear: drawn as the frozen
     /// backdrop when freezing, and the magnifier's pixel source either way.
@@ -149,6 +184,7 @@ final class AreaSelectorWindowController {
             overlayView.frozenImage = freezeScreen ? screenSnapshot?.image : nil
             overlayView.magnifierSource = screenSnapshot
             let overlayID = ObjectIdentifier(overlayView)
+            displayBounds = displayBounds.union(screen.frame)
             overlayScreenFrames[overlayID] = screen.frame
             overlayScreenScales[overlayID] = max(1.0, screen.backingScaleFactor)
 
@@ -179,21 +215,24 @@ final class AreaSelectorWindowController {
         overlayViews.removeAll()
         overlayScreenFrames.removeAll()
         overlayScreenScales.removeAll()
-        selectionStartInScreen = nil
-        selectionCurrentInScreen = nil
+        drag = nil
+        displayBounds = .null
         frozenSnapshot = nil
     }
 
     private func installKeyMonitor() {
         guard localKeyMonitor == nil else { return }
-        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
             guard let self else { return event }
-            if event.keyCode == 53 { // Escape
+            if event.keyCode == 49, self.drag != nil { // Space
+                self.drag?.moving = event.type == .keyDown
+                return nil
+            }
+            if event.type == .keyDown, event.keyCode == 53 { // Escape
                 let discardedAnySelection = self.overlayViews.reduce(false) { partialResult, overlayView in
                     overlayView.clearSelection() || partialResult
                 }
-                self.selectionStartInScreen = nil
-                self.selectionCurrentInScreen = nil
+                self.drag = nil
                 if !discardedAnySelection {
                     self.finish(with: nil)
                 }
@@ -222,23 +261,21 @@ final class AreaSelectorWindowController {
 
         switch event.type {
         case .leftMouseDown:
-            selectionStartInScreen = screenPoint
-            selectionCurrentInScreen = screenPoint
+            drag = AreaDrag(start: screenPoint)
             updateSelectionAcrossOverlays()
             updateMagnifierAcrossOverlays(at: screenPoint)
             return true
         case .leftMouseDragged:
-            guard selectionStartInScreen != nil else { return true }
-            selectionCurrentInScreen = screenPoint
+            guard drag != nil else { return true }
+            drag?.update(to: screenPoint, within: displayBounds)
             updateSelectionAcrossOverlays()
             updateMagnifierAcrossOverlays(at: screenPoint)
             return true
         case .leftMouseUp:
-            guard let start = selectionStartInScreen else { return true }
-            let end = selectionCurrentInScreen ?? screenPoint
-            let selectedRect = normalizedRect(from: start, to: end)
-            selectionStartInScreen = nil
-            selectionCurrentInScreen = nil
+            guard var completed = drag else { return true }
+            completed.update(to: screenPoint, within: displayBounds)
+            let selectedRect = completed.rect
+            drag = nil
             clearSelectionAcrossOverlays()
 
             if selectedRect.width > 5, selectedRect.height > 5 {
@@ -273,12 +310,11 @@ final class AreaSelectorWindowController {
     }
 
     private func updateSelectionAcrossOverlays() {
-        guard let start = selectionStartInScreen, let current = selectionCurrentInScreen else {
+        guard let globalRect = drag?.rect else {
             clearSelectionAcrossOverlays()
             return
         }
-        let globalRect = normalizedRect(from: start, to: current)
-        let globalScale = max(1.0, overlayViews.compactMap { overlayView in
+        let globalScale = retinaScale ? max(1.0, overlayViews.compactMap { overlayView in
             let overlayID = ObjectIdentifier(overlayView)
             guard let screenFrame = overlayScreenFrames[overlayID],
                   screenFrame.intersects(globalRect),
@@ -286,7 +322,7 @@ final class AreaSelectorWindowController {
                 return nil
             }
             return screenScale
-        }.max() ?? 1.0)
+        }.max() ?? 1.0) : 1
         let pixelSize = CGSize(
             width: globalRect.width * globalScale,
             height: globalRect.height * globalScale
@@ -315,15 +351,6 @@ final class AreaSelectorWindowController {
             guard let screenFrame = overlayScreenFrames[ObjectIdentifier(overlayView)] else { continue }
             overlayView.setMagnifierPointInScreen(screenFrame.contains(screenPoint) ? screenPoint : nil)
         }
-    }
-
-    private func normalizedRect(from first: NSPoint, to second: NSPoint) -> CGRect {
-        CGRect(
-            x: min(first.x, second.x),
-            y: min(first.y, second.y),
-            width: abs(second.x - first.x),
-            height: abs(second.y - first.y)
-        )
     }
 
     private func finish(with result: AreaSelectionResult?) {

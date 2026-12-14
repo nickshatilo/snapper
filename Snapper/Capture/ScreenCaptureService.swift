@@ -311,6 +311,13 @@ final class ScreenCaptureService {
         let canvasWidth = max(1, Int((unionRect.width * canvasScale).rounded(.up)))
         let canvasHeight = max(1, Int((unionRect.height * canvasScale).rounded(.up)))
 
+        // A single display at the requested resolution already is the canvas.
+        // Keep the original pixels and profile without allocating a second frame.
+        if displays.count == 1, let display = displays.first,
+           display.image.width == canvasWidth, display.image.height == canvasHeight {
+            return (display.image, unionRect)
+        }
+
         guard let context = CGContext(
             data: nil,
             width: canvasWidth,
