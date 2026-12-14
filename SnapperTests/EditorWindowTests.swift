@@ -48,6 +48,17 @@ final class EditorWindowTests: XCTestCase {
             }
             layout()
         }
+        func openCommands() throws -> NSTextView {
+            try key("k", 40, .command)
+            XCTAssertTrue(state.showCommands)
+            // SwiftUI assigns focus after presenting the palette. On a busy
+            // runner the field editor may arrive several layout passes later.
+            let deadline = Date(timeIntervalSinceNow: 2)
+            while !(window.firstResponder is NSTextView), Date() < deadline {
+                layout()
+            }
+            return try XCTUnwrap(window.firstResponder as? NSTextView, "Command search did not receive focus")
+        }
         func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) throws {
             let point = CGPoint(x: x * state.zoomLevel + state.panOffset.x, y: y * state.zoomLevel + state.panOffset.y)
             let event = try XCTUnwrap(NSEvent.mouseEvent(
@@ -75,9 +86,7 @@ final class EditorWindowTests: XCTestCase {
         XCTAssertEqual(canvas.toolManager.currentTool, .textSelect)
         let arrow = try XCTUnwrap(state.selectedAnnotation() as? ArrowAnnotation)
         XCTAssertEqual(arrow.end.x, 250, accuracy: 2)
-        try key("k", 40, .command)
-        XCTAssertTrue(state.showCommands)
-        let field = try XCTUnwrap(window.firstResponder as? NSTextView)
+        let field = try openCommands()
         field.insertText("toggle arrow", replacementRange: field.selectedRange())
         layout()
         try key("\r", 36)
@@ -114,14 +123,13 @@ final class EditorWindowTests: XCTestCase {
         try key("\r", 36)
         XCTAssertEqual((state.annotations.last as? TextAnnotation)?.text, "Meet here")
         XCTAssertEqual(canvas.toolManager.currentTool, .textSelect)
-        try key("k", 40, .command)
+        _ = try openCommands()
         try key(String(Character(NSEvent.SpecialKey.downArrow.unicodeScalar)), 125, .function)
         try key("\r", 36)
         XCTAssertTrue(state.presentation.enabled, "Down arrow should choose the second result")
         try key("z", 6, .command)
         XCTAssertFalse(state.presentation.enabled)
-        try key("k", 40, .command)
-        let search = try XCTUnwrap(window.firstResponder as? NSTextView)
+        let search = try openCommands()
         search.insertText("presentation", replacementRange: search.selectedRange())
         layout()
         try key("\r", 36)
