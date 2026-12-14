@@ -1,0 +1,160 @@
+---
+const modes = [
+  { id: "area", name: "Area", hint: "Move the frame or drag a corner, then press Capture." },
+  { id: "screen", name: "Screen", path: "M4 4h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM12 18v3m-4 0h8", hint: "Screen captures the whole scene." },
+  { id: "window", name: "Window", path: "M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM2 9h20M6 6.5h.2m3 0h.2", hint: "Window captures just the photo window." },
+  { id: "scroll", name: "Scroll", path: "M7 3v18l-4-4m4 4 4-4m6 4V3l-4 4m4-4 4 4", hint: "Scroll through the photos. Capture them in one image." },
+  { id: "text", name: "Text", path: "M3 8V5q0-2 2-2h3m8 0h3q2 0 2 2v3m0 8v3q0 2-2 2h-3M8 21H5q-2 0-2-2v-3M7 9h10M7 12h10M7 15h6", hint: "Text uses a sample caption. Snapper reads text on your Mac." },
+];
+---
+<fieldset class="demo">
+  <legend class="sr-only">Try Snapper with a sample photo</legend>
+  <div class="desktop">
+    <div class="scene">
+      <img class="art" src="/lake.webp" alt="Alpine lake" width="1050" height="700" loading="lazy" draggable="false" />
+      <div class="selection" tabindex="0" role="group" aria-label="Move the selection with arrow keys. Hold Shift to resize. Press Enter to capture or Escape to reset." aria-describedby="dimensions">
+        {["nw", "ne", "sw", "se"].map(corner => <i data-corner={corner}></i>)}
+        <span id="dimensions"></span>
+      </div>
+      <div class="photo">
+        <div class="bar">Preview</div>
+        <img class="window-image" src="/lake.webp" alt="" draggable="false" loading="lazy" />
+      </div>
+      <div class="strip" tabindex="0" aria-label="Scroll through the sample photos">
+        <img src="/lake.webp" alt="Alpine lake" loading="lazy" />
+        <img src="/peaks.webp" alt="Starry peaks" loading="lazy" />
+        <img src="/balloons.webp" alt="Hot air balloons" loading="lazy" />
+      </div>
+      <div class="quote"><mark>Alpine lake</mark></div>
+    </div>
+    <button type="button" class="location" aria-label="Change scene. Currently Alpine lake">
+      <span>Alpine lake</span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+        <path d="M3 7H21L16 2M21 17H3L8 22"/>
+      </svg>
+    </button>
+    <div class="controls">
+      {modes.map(({ id, name, path }) => (
+        <label>
+          <input type="radio" name="mode" id={id} checked={id === "area"} aria-describedby={id + "-hint"} />
+          {id === "area" ? <i class="symbol"></i> :
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={path} /></svg>}
+          {name}
+        </label>
+      ))}
+      <div class="delay">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M10 2H14M12 6A8 8 0 1 1 11.99 6M12 14L16 10M18 7L20 5"/></svg>
+        <span></span>
+        <select aria-label="Capture delay">
+          <option value="0">No delay</option>
+          {[3, 5, 10].map(n => <option value={n}>{n} seconds</option>)}
+        </select>
+      </div>
+      <button type="button" class="capture">
+        <span>Capture</span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 5V11Q20 14 17 14H4M9 9L4 14L9 19"/></svg>
+      </button>
+    </div>
+    <div class="result" hidden>
+      <div class="print">
+        <canvas aria-label="Captured sample"></canvas>
+        <strong class="text-result" hidden></strong>
+      </div>
+      <div class="actions">
+        <button type="button" class="again">Back</button>
+        <a class="save" download>Save PNG ↓</a>
+      </div>
+    </div>
+  </div>
+  <div class="hints" role="status">
+    {modes.map(({id, hint}) => <p id={id + "-hint"}>{hint}</p>)}
+    <p id="finished"></p>
+  </div>
+</fieldset>
+
+<script src="./capture.ts"></script>
+
+<style>
+  .demo { container-type: inline-size; border: 0; min-width: 0; margin: auto; padding: 0; width: min(100%, 930px); }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  button, .save { background: none; border: 0; padding: 0; cursor: pointer; color: inherit; font: inherit; text-decoration: none; }
+  .desktop { position: relative; border-radius: 2.8cqw; overflow: hidden; isolation: isolate; background: #243743; }
+  .scene { position: relative; aspect-ratio: 1.9; overflow: hidden; }
+  .art { display: block; width: 100%; height: 100%; object-fit: cover; user-select: none; }
+  .location { position: absolute; top: 10px; right: 12px; display: flex; align-items: center; gap: 7px; color: white; font-size: 13px; font-weight: 550; padding: 8px 13px; border-radius: 22px; background: #101923b8; }
+  .location svg { width: 16px; }
+  .selection { position: absolute; cursor: grab; touch-action: none; user-select: none; outline: 1.5px solid white; box-shadow: 0 0 0 1px #0003, 0 0 0 120cqw #07132251; }
+  .selection:active { cursor: grabbing; }
+  .selection:focus-visible { outline: 2px solid #a6ceff; }
+  .selection i { position: absolute; width: 44px; height: 44px; display: grid; place-items: center; cursor: nwse-resize; }
+  .selection i::before { content: ""; width: 10px; height: 10px; border-radius: 3px; background: white; box-shadow: 0 1px 3px #0003; }
+  [data-corner="nw"] { top: -22px; left: -22px; }
+  .selection [data-corner="ne"] { top: -22px; right: -22px; cursor: nesw-resize; }
+  [data-corner="se"] { bottom: -22px; right: -22px; }
+  .selection [data-corner="sw"] { bottom: -22px; left: -22px; cursor: nesw-resize; }
+  #dimensions { position: absolute; left: 50%; transform: translateX(-50%); top: calc(100% + 10px); background: #111821df; color: white; font: 500 clamp(11px, 1.65cqw, 14px) var(--mono); padding: .5em .75em; border-radius: 7px; white-space: nowrap; pointer-events: none; }
+  .inside #dimensions { top: auto; bottom: 8px; }
+  .photo, .strip, .quote, .hints p, [hidden] { display: none; }
+  .demo:has(#area:checked) #area-hint, .demo:has(#screen:checked) #screen-hint,
+  .demo:has(#window:checked) #window-hint, .demo:has(#scroll:checked) #scroll-hint,
+  .demo:has(#text:checked) #text-hint { display: block; }
+  .hints:has(#finished:not(:empty)) p:not(#finished) { display: none; }
+  .hints #finished:not(:empty) { display: block; }
+  .demo:not(:has(#area:checked)) .selection { display: none; }
+  .demo:has(:is(#window,#scroll,#text):checked) .art { opacity: .38; }
+  .demo:has(#window:checked) .photo, .demo:has(#text:checked) .quote, .demo:has(#scroll:checked) .strip { display: block; }
+  .photo, .quote, .strip { position: absolute; top: 46%; left: 50%; transform: translate(-50%, -50%); background: white; color: #141414; border-radius: 10px; box-shadow: 0 16px 38px #091f4659; overflow: hidden; }
+  .photo { width: max-content; }
+  .bar { font-size: 11px; font-weight: 600; padding: 6px; position: relative; }
+  .bar::before { content: ""; position: absolute; top: 10px; left: 9px; width: 8px; height: 8px; border-radius: 50%; background: #fe605b; box-shadow: 12px 0 #ffbc45, 24px 0 #24cb58; }
+  .photo img { display: block; max-width: 37cqw; max-height: 23cqw; }
+  .strip img { display: block; width: 100%; }
+  .strip { width: 55%; height: 57%; overflow: auto; overscroll-behavior: contain; }
+  .quote { white-space: nowrap; padding: 3cqw; }
+  mark { color: #14365d; background: #bddcff; font: italic 5cqw Georgia, serif; }
+  .controls, label, .delay, .capture, .actions { display: flex; justify-content: center; align-items: center; }
+  .controls, .actions { gap: 2px; position: absolute; left: 50%; transform: translateX(-50%); bottom: 3.5cqw; padding: 7px; background: var(--palette); backdrop-filter: blur(24px) saturate(155%); border-radius: 19px; box-shadow: 0 10px 32px #07132642, inset 0 0 0 1px #ffffff38; }
+  label, .delay { position: relative; flex-direction: column; width: 60px; height: 52px; gap: 4px; font-size: 12px; font-weight: 520; border-radius: 12px; }
+  label svg, .symbol { width: 21px; height: 21px; }
+  .symbol { background: currentColor; mask: url(/mark.svg) center/contain no-repeat; }
+  input, select { cursor: pointer; opacity: 0; position: absolute; inset: 0; width: 100%; height: 100%; }
+  label:has(:checked) { color: var(--active-ink); background: var(--active); }
+  .delay { width: 46px; gap: 0; }
+  .delay svg { width: 19px; }
+  .delay::before { content: ""; position: absolute; height: 28px; left: 1px; border-left: 1px solid var(--line); }
+  .capture, .save { white-space: nowrap; gap: 8px; background: #2453ff; color: white; border-radius: 12px; height: 42px; min-width: 108px; font-size: 14px; font-weight: 560; padding: 0 12px; margin-right: 4px; }
+  .capture svg { width: 16px; }
+  label:has(:focus-visible), .delay:has(:focus-visible) { outline: 2px solid var(--blue); }
+  .hints { margin-top: 16px; font-size: 14px; color: var(--muted); min-height: 1.5em; text-wrap: balance; }
+  .result { position: absolute; inset: 0; background: #07162966; backdrop-filter: blur(7px); }
+  .result:not([hidden]) { display: grid; place-items: center; padding-bottom: 12cqw; }
+  .print { background: white; padding: 2px; border-radius: 10px; box-shadow: 0 20px 36px #0004; transform: rotate(-5deg); }
+  canvas { max-width: 60cqw; max-height: 31cqw; border-radius: 8px; display: block; }
+  .text-result { font: italic 4cqw Georgia, serif; color: #131313; padding: 2cqw; }
+  .actions { font-size: 14px; font-weight: 550; }
+  .again { padding: 10px 16px; }
+  @container (max-width: 610px) {
+    .scene { aspect-ratio: 1.18; }
+    .controls { width: calc(100% - 12px); bottom: 8px; padding: 4px; gap: 1px; border-radius: 14px; }
+    label { flex: 1; height: 46px; font-size: clamp(9px, 2.6cqw, 12px); gap: 2px; }
+    label svg, .symbol { width: 17px; height: 17px; }
+    .delay { width: max(24px, 8cqw); height: 44px; font-size: 10px; }
+    .delay svg { width: 15px; }
+    .capture { margin: 0; min-width: 0; padding: 0 2cqw; font-size: clamp(11px, 3cqw, 14px); }
+    .capture svg { display: none; }
+    .photo img { max-width: 55cqw; max-height: 37cqw; }
+    .bar::before { display: none; }
+    .location { top: 4px; right: 5px; font-size: 11px; padding: 6px 10px; }
+    .hints { min-height: 3em; }
+    .result:not([hidden]) { padding-bottom: 20cqw; }
+    canvas { max-height: 43cqw; max-width: 73cqw; }
+  }
+  @media (hover: hover) and (pointer: fine) {
+    label:hover:not(:has(:checked)), .delay:hover { background: var(--line); }
+    .capture:hover, .save:hover { background: #1943e9; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .capture, .save, .again, .location { transition: transform 130ms var(--ease); }
+    button:active:not(:focus-visible), .save:active:not(:focus-visible) { transform: scale(.97); }
+  }
+</style>

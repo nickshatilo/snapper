@@ -13,6 +13,7 @@ Always use Apple identity signing. Never use ad-hoc signing. All builds must be 
 
 ## Website
 
-- Astro static site in `website/`
-- Domain: snapper.tools
-- Docker build (from the repo root, where the `Dockerfile` lives): `docker build -t snapper-site .`
+- The Astro site for snapper.tools lives in `website/`. Run `npm ci` and `npm run build` there.
+- Run `npx playwright install --only-shell chromium webkit` and `npm test` after building the site.
+- The site runs on Cloudflare as the `snapper-site` Worker, configured in `website/wrangler.jsonc`. [The website workflow](.github/workflows/website.yml) builds and tests site changes, deploys from `main` and uploads previews for pull requests from this repository. It uses the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets. Deploy by hand from `website/` with `npx wrangler deploy`.
+- Keep `downloadUrl` in `website/src/pages/index.astro` pointed at the stable `Snapper-latest.dmg` asset.

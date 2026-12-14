@@ -1,0 +1,92 @@
+<button type="button" class="lift" aria-label="Lift the balloons out of the photo" aria-pressed="true">
+  <span class="space"></span>
+  <span class="cutout">
+    <svg viewBox="0 0 32 36" aria-hidden="true">
+      <path d="M3 3L29 20L17 23L11 33Z" fill="#2453ff" stroke="white" stroke-width="2.8" stroke-linejoin="round"/>
+    </svg>
+  </span>
+</button>
+
+<script>
+  const lift = document.querySelector<HTMLButtonElement>(".lift")!;
+  lift.addEventListener("click", event => {
+    lift.classList.toggle("pointer", event.detail > 0);
+    lift.setAttribute("aria-pressed", String(lift.getAttribute("aria-pressed") !== "true"));
+  });
+</script>
+
+<style>
+  /* Both layers use the same origin and image size, including at the mobile crop. */
+  .lift {
+    --height: 87cqw;
+    --left: 16cqw;
+    --top: 15cqw;
+    --image-y: calc((var(--height) - 150cqw) * .44);
+    position: relative;
+    display: block;
+    width: 100%;
+    container-type: inline-size;
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+    border-radius: 5%;
+    touch-action: manipulation;
+  }
+  .lift::before, .cutout {
+    background: url("/balloons.webp") no-repeat 0 var(--image-y) / 100cqw auto;
+  }
+  .lift::before {
+    content: "";
+    display: block;
+    height: var(--height);
+    border-radius: 5cqw;
+  }
+  .space, .cutout {
+    position: absolute;
+    top: var(--top);
+    left: var(--left);
+    width: 50cqw;
+    height: 37cqw;
+    border-radius: 1.5cqw;
+  }
+  .space {
+    background: repeating-linear-gradient(130deg, transparent 0 1.4cqw, var(--line) 1.4cqw 1.65cqw), var(--paper);
+    box-shadow: inset 0 1px 5px #051e433b;
+  }
+  .cutout {
+    background-position: calc(0px - var(--left)) calc(var(--image-y) - var(--top));
+    transform-origin: 20% 90%;
+    outline: 2px dashed white;
+  }
+  .cutout::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: 0 5cqw 9cqw -2cqw #00162869, 0 1.5cqw 2cqw #07203a2e;
+    opacity: 0;
+  }
+  [aria-pressed="true"] .cutout {
+    transform: translate(15cqw, -19cqw) rotate(-8deg);
+    outline-style: solid;
+  }
+  [aria-pressed="true"] .cutout::after { opacity: 1; }
+  svg {
+    position: absolute;
+    width: 9cqw;
+    bottom: -6cqw;
+    right: -5.8cqw;
+    z-index: 1;
+    filter: drop-shadow(0 2px 3px #181f4266);
+    transform: rotate(8deg);
+  }
+  @media (max-width: 760px) {
+    .lift { --height: 65cqw; --top: 10cqw; --image-y: -39cqw; }
+    [aria-pressed="true"] .cutout { transform: translate(14cqw, -10cqw) rotate(-8deg); }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .pointer .cutout { transition: transform 280ms var(--ease); }
+    .pointer .cutout::after { transition: opacity 160ms ease; }
+  }
+</style>

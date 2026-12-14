@@ -22,6 +22,8 @@ dist/
 website/node_modules/
 website/demo/node_modules/
 website/.astro/
+website/test-results/
+website/playwright-report/
 
 # Certificates & signing
 *.cer

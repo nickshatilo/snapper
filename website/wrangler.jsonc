@@ -1,0 +1,17 @@
+{
+  // Cloudflare Worker that serves the built Astro site as static assets.
+  // The website workflow deploys site changes on main and uploads previews
+  // for pull requests from this repository.
+  "name": "snapper-site",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "404-page"
+  },
+  "routes": [
+    { "pattern": "snapper.tools", "custom_domain": true },
+    { "pattern": "www.snapper.tools", "custom_domain": true }
+  ],
+  "workers_dev": true,
+  "preview_urls": true
+}

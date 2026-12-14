@@ -1,6 +1,9 @@
 ---
+import LiftPhoto from "../components/LiftPhoto.astro";
+import CaptureDemo from "../components/CaptureDemo.astro";
+
 const title = "Snapper — Screenshot Tool for macOS";
-const description = "The screenshot tool macOS deserves. Capture, annotate, and share screenshots instantly. Open source, privacy-first, free forever.";
+const description = "Capture a window, a region or a scrolling page. Annotate screenshots and copy text locally with Snapper, a free, open-source screenshot tool for macOS.";
 const url = "https://snapper.tools";
 const image = `${url}/icon.png`;
 const dmg = "https://github.com/nickshatilo/snapper/releases/latest/download/Snapper-latest.dmg";
@@ -11,10 +14,19 @@ const dmg = "https://github.com/nickshatilo/snapper/releases/latest/download/Sna
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="preload" href="/balloons.webp" as="image" fetchpriority="high" />
+    <script is:inline>
+      const systemTheme = matchMedia("(prefers-color-scheme: dark)");
+      let savedTheme;
+      try { savedTheme = localStorage.getItem("snapper-theme"); } catch {}
+      document.documentElement.dataset.theme = ["light", "dark"].includes(savedTheme)
+        ? savedTheme : systemTheme.matches ? "dark" : "light";
+    </script>
     <title>{title}</title>
     <meta name="description" content={description} />
     <meta name="robots" content="index, follow" />
-    <meta name="theme-color" content="#050505" />
+    <meta name="theme-color" content="#fbfaf7" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#121318" media="(prefers-color-scheme: dark)" />
 
     <meta property="og:type" content="website" />
     <meta property="og:url" content={url} />
@@ -31,16 +43,9 @@ const dmg = "https://github.com/nickshatilo/snapper/releases/latest/download/Sna
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={image} />
 
-    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="icon" type="image/svg+xml" href="/mark.svg" />
     <link rel="apple-touch-icon" href="/icon.png" />
     <link rel="canonical" href={url} />
-
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-    />
 
     <script type="application/ld+json" set:html={JSON.stringify({
       "@context": "https://schema.org",
@@ -62,362 +67,201 @@ const dmg = "https://github.com/nickshatilo/snapper/releases/latest/download/Sna
   </head>
 
   <body>
+    <header>
+      <a href="/" class="brand"><img src="/mark.svg" alt="" width="38" height="38" />Snapper</a>
+      <nav aria-label="Main">
+        <a href="#features">Features</a>
+        <a href="#shortcuts">Shortcuts</a>
+        <a href="https://github.com/nickshatilo/snapper">GitHub ↗</a>
+        <button id="theme" type="button" aria-label="Switch color scheme">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path class="moon" d="M20.5 14A9 9 0 0 1 10 3.5A9 9 0 1 0 20.5 14Z"/>
+            <path class="sun" d="M12 7A5 5 0 1 1 11.99 7M12 2V4M2 12H4M12 20V22M20 12H22M5 5L6 6M19 5L18 6M6 18L5 19M18 18L19 19"/>
+          </svg>
+        </button>
+      </nav>
+    </header>
     <main>
-      <div class="hero fade" style="--i:0">
-        <div class="icon-wrap">
-          <img src="/icon.png" alt="Snapper app icon" width="96" height="96" />
+      <section class="hero">
+        <div class="intro">
+          <h1>Keep the<br /> <em>good part.</em></h1>
+          <p>Capture, annotate, and copy text<br /> from anywhere on your Mac.</p>
+          <a class="download" href={dmg}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/>
+            </svg>
+            Download for Mac
+          </a>
+          <small>Free &amp; open source &nbsp;·&nbsp; macOS 14+</small>
         </div>
-        <h1>Snapper</h1>
-        <p class="tagline">The screenshot tool macOS deserves.</p>
-      </div>
-
-      <div class="demo fade" style="--i:1">
-        <img src="/demo.gif" alt="Snapper in action — capture, annotate, and share" width="800" height="500" loading="eager" />
-      </div>
-
-      <div class="features fade" style="--i:2">
-        <div class="feature">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M2 8V5a2 2 0 0 1 2-2h3" />
-            <path d="M17 3h3a2 2 0 0 1 2 2v3" />
-            <path d="M22 16v3a2 2 0 0 1-2 2h-3" />
-            <path d="M7 21H4a2 2 0 0 1-2-2v-3" />
-            <circle cx="12" cy="12" r="3" />
-          </svg>
+        <LiftPhoto />
+      </section>
+      <dl id="shortcuts" aria-label="Default keyboard shortcuts">
+        {[
+          ["Screen", "M4 4H20Q22 4 22 6V16Q22 18 20 18H4Q2 18 2 16V6Q2 4 4 4ZM12 18V21M8 21H16"],
+          ["Area", "M3 9V5Q3 3 5 3H9M15 3H19Q21 3 21 5V9M21 15V19Q21 21 19 21H15M9 21H5Q3 21 3 19V15M12 9V15M9 12H15"],
+          ["Palette", "M9 9V6A3 3 0 1 0 6 9H18A3 3 0 1 0 15 6V18A3 3 0 1 0 18 15H6A3 3 0 1 0 9 18Z"]
+        ].map(([name, path], i) => (
           <div>
-            <h3>Capture</h3>
-            <p>Area, window, fullscreen & OCR</p>
+            <dt><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d={path}/></svg>{name}</dt>
+            <dd aria-label={`Command Shift ${i+3}`}><kbd>⌘</kbd><kbd>⇧</kbd><kbd>{i+3}</kbd></dd>
           </div>
+        ))}
+      </dl>
+      <section id="features">
+        <h2>Try a capture.</h2>
+        <p>Use a sample photo below. Your screen stays private.</p>
+        <CaptureDemo />
+      </section>
+      <section class="workflow" id="tools">
+        <div>
+          <h2>After the shot.</h2>
+          <p>Drag the thumbnail straight into a chat, or click it to open the editor.</p>
         </div>
-        <div class="feature">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
-          </svg>
-          <div>
-            <h3>Annotate</h3>
-            <p>15+ tools built in</p>
-          </div>
+        <div>
+          <details>
+            <summary>Adjust a selection</summary>
+            <p>On your Mac, hold Space while dragging to move the frame. Release Space to keep resizing. Open the palette with ⇧⌘5 and use keys 1–5 to choose a mode.</p>
+          </details>
+          <details open>
+            <summary>Mark up a screenshot</summary>
+            <p>Point to a detail with an arrow, number a sequence of steps, or dim the background with Spotlight. Copy the result or save a separate file.</p>
+          </details>
+          <details>
+            <summary>Pin a reference</summary>
+            <p>Keep a screenshot above your other windows. Resize it, adjust its opacity, or lock it in place while you work.</p>
+          </details>
+          <details>
+            <summary>Find a past capture</summary>
+            <p>Search local history by filename, app, or words in the screenshot. Choose how long to keep entries. Removing a history entry leaves the saved file on disk.</p>
+          </details>
         </div>
-        <div class="feature">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10" />
-          </svg>
-          <div>
-            <h3>Private</h3>
-            <p>No cloud. No account. Ever.</p>
-          </div>
-        </div>
-      </div>
-
-      <div class="cta fade" style="--i:3">
-        <a href={dmg} class="download">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-            <polyline points="7 10 12 15 17 10" />
-            <line x1="12" y1="15" x2="12" y2="3" />
-          </svg>
-          Download for macOS
-        </a>
-        <p class="meta">Free & open source&ensp;·&ensp;macOS 14+</p>
-      </div>
-
-      <footer class="fade" style="--i:4">
-        <a href="https://github.com/nickshatilo/snapper" aria-label="GitHub">
-          <svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/></svg>
-        </a>
-        <span class="dot"></span>
-        <a href="https://x.com/nickshatilo" aria-label="X / Twitter">
-          <svg viewBox="0 0 24 24" fill="currentColor" width="15" height="15"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>
-        </a>
-        <span class="dot"></span>
-        <a href="https://nickshatilo.com">nickshatilo.com</a>
-        <span class="dot"></span>
-        <a href="mailto:shatilo.nick@gmail.com">shatilo.nick@gmail.com</a>
-      </footer>
+      </section>
     </main>
+    <footer>
+      <a href="https://nickshatilo.com">Made by Nick Shatilo</a>
+      <a href="https://github.com/nickshatilo/snapper/releases">Release notes ↗</a>
+      <a href="https://x.com/nickshatilo">X ↗</a>
+      <a href="mailto:shatilo.nick@gmail.com">Contact</a>
+    </footer>
+    <script>
+      const root = document.documentElement;
+      const system = matchMedia("(prefers-color-scheme: dark)");
+      system.addEventListener("change", event => {
+        try { if (localStorage.getItem("snapper-theme")) return; } catch {}
+        root.dataset.theme = event.matches ? "dark" : "light";
+      });
+      document.querySelector<HTMLButtonElement>("#theme")!.onclick = () => {
+        const next = root.dataset.theme === "dark" ? "light" : "dark";
+        root.dataset.theme = next;
+        try { localStorage.setItem("snapper-theme", next); } catch {}
+      };
+    </script>
   </body>
 </html>
 
 <style>
-  * {
-    margin: 0;
-    padding: 0;
-    box-sizing: border-box;
+  :global(*) { box-sizing: border-box; margin: 0; }
+  html {
+    color-scheme: light;
+    --paper: #fbfaf7;
+    --ink: #12161c;
+    --muted: #595b60;
+    --blue: #2453ff;
+    --line: #11162122;
+    --palette: #ffffffe0;
+    --active: #ebeefa;
+    --active-ink: #214ae6;
+    --ease: cubic-bezier(.23, 1, .32, 1);
+    --mono: ui-monospace, Menlo, monospace;
   }
-
-  html, body {
-    height: 100%;
-    overflow: auto;
+  html[data-theme="dark"] {
+    color-scheme: dark;
+    --paper: #121318;
+    --ink: #fafafa;
+    --muted: #b0b3bd;
+    --blue: #87a0ff;
+    --line: #ffffff25;
+    --palette: #23252bec;
+    --active: #36436d;
+    --active-ink: #c1ceff;
   }
-
   body {
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-    background: #050505;
-    color: #e4e4e7;
+    font: 16px/1.5 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    background: var(--paper);
+    color: var(--ink);
     -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
   }
-
-  body::before {
-    content: '';
-    position: fixed;
-    inset: 0;
-    background: radial-gradient(
-      ellipse 80% 60% at 50% 35%,
-      rgba(99, 102, 241, 0.05) 0%,
-      rgba(59, 130, 246, 0.03) 30%,
-      transparent 70%
-    );
-    pointer-events: none;
+  header, main, footer { width: min(1120px, 90%); margin-inline: auto; }
+  header, nav, footer, .brand, .download, dl, dl div, dt, dd, #theme { display: flex; align-items: center; }
+  header, dl { justify-content: space-between; }
+  header { padding-block: clamp(20px, 3vw, 40px); }
+  nav, footer { gap: clamp(20px, 3vw, 36px); font-size: 15px; font-weight: 500; }
+  .brand { gap: 10px; font-size: 28px; font-weight: 700; letter-spacing: -.055em; }
+  #theme { background: none; border: 0; cursor: pointer; color: inherit; justify-content: center; width: 44px; height: 44px; margin-inline: -12px; }
+  .sun { display: none; }
+  html[data-theme="dark"] .sun { display: block; }
+  html[data-theme="dark"] .moon { display: none; }
+  html[data-theme="dark"] .brand img { filter: brightness(1.7) saturate(.7); }
+  a { text-decoration: none; color: inherit; }
+  :global(:focus-visible) { outline: 3px solid var(--blue); outline-offset: 4px; }
+  .hero { display: grid; grid-template-columns: 48% 49.5%; justify-content: space-between; align-items: center; padding: clamp(64px, 6vw, 88px) 0 clamp(58px, 7vw, 100px); }
+  h1, h2 { font-weight: 650; letter-spacing: -.065em; }
+  h1 { font-size: min(8.55vw, 106px); line-height: .96; letter-spacing: -.072em; }
+  h1 em { font: italic 1.09em/.92 Georgia, "Times New Roman", serif; letter-spacing: -.064em; color: var(--blue); white-space: nowrap; }
+  p { color: var(--muted); text-wrap: pretty; }
+  .intro p { margin: 26px 0 34px; font-size: clamp(17px, 1.8vw, 22px); line-height: 1.43; letter-spacing: -.022em; }
+  .download { width: fit-content; min-height: 54px; padding: 14px 23px; gap: 10px; border-radius: 40px; background: var(--ink); color: var(--paper); font-size: 17px; font-weight: 560; letter-spacing: -.02em; }
+  small { display: block; font-size: 14px; color: var(--muted); margin-top: 14px; }
+  dl, .workflow, footer { border-top: 1px solid var(--line); }
+  dl { padding-block: 27px; border-bottom: 1px solid var(--line); }
+  dl div, dt { gap: 9px; font-weight: 530; }
+  dd { gap: 4px; }
+  kbd { display: inline-grid; place-items: center; font: 500 15px system-ui, sans-serif; min-width: 26px; height: 26px; border-radius: 5px; background: var(--line); }
+  #features { text-align: center; padding-block: clamp(48px, 6vw, 84px); }
+  #features > p { margin-bottom: 30px; }
+  .workflow { display: grid; grid-template-columns: 41% 55%; gap: 4%; padding-block: 54px; }
+  h2 { font-size: clamp(36px, 4vw, 52px); margin-bottom: 14px; line-height: 1.1; }
+  .workflow p { max-width: 37ch; }
+  details + details { border-top: 1px solid var(--line); }
+  summary { display: flex; align-items: center; min-height: 58px; font-weight: 550; justify-content: space-between; cursor: pointer; list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: "+"; color: var(--blue); font-size: 23px; font-weight: 400; }
+  details[open] summary::after { content: "−"; }
+  .workflow details p { padding-bottom: 22px; max-width: 56ch; }
+  footer { padding-block: 30px 44px; flex-wrap: wrap; }
+  footer a:first-child { margin-right: auto; }
+  @media (hover: hover) and (pointer: fine) {
+    a:not(.download):hover, summary:hover, #theme:hover { color: var(--blue); }
+    .download:hover { background: #2453ff; color: white; }
   }
-
-  main {
-    min-height: 100vh;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 2rem;
-    padding: 3rem 2rem 4rem;
-    position: relative;
+  @media (prefers-reduced-motion: no-preference) {
+    .download { transition: transform 140ms var(--ease); }
+    .download:active:not(:focus-visible) { transform: scale(.97); }
   }
-
-  /* Fade-in animation */
-  .fade {
-    animation: fadeUp 0.7s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-    animation-delay: calc(var(--i) * 0.1s);
-    opacity: 0;
+  @media (max-width: 760px) {
+    header { padding-block: 14px; }
+    .brand { gap: 6px; font-size: 21px; }
+    .brand img { width: 29px; height: 29px; }
+    nav, footer { gap: 14px; font-size: 13px; }
+    .hero { grid-template-columns: 1fr; gap: 50px; padding-block: 28px 36px; }
+    .intro { text-align: center; }
+    h1 { font-size: clamp(50px, 13vw, 78px); }
+    .intro p { margin: 18px auto 22px; font-size: 17px; }
+    .download { margin-inline: auto; font-size: 16px; }
+    small { margin-top: 11px; font-size: 13px; }
+    dl { padding-block: 18px; font-size: 13px; }
+    dl div, dt { gap: 5px; }
+    dt svg { width: 16px; }
+    dd { gap: 2px; }
+    kbd { min-width: 18px; height: 21px; font-size: 12px; }
+    .workflow { grid-template-columns: 1fr; gap: 18px; padding-block: 36px; }
+    footer a:first-child { width: 100%; }
   }
-
-  @keyframes fadeUp {
-    from {
-      opacity: 0;
-      transform: translateY(12px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
+  @media (max-width: 495px) {
+    dl div { flex-direction: column; }
+    nav a[href^="https"] { display: none; }
+    kbd { min-width: 21px; }
   }
-
-  /* Hero */
-  .hero {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 0.75rem;
-    text-align: center;
-  }
-
-  .icon-wrap {
-    position: relative;
-    margin-bottom: 0.25rem;
-  }
-
-  .icon-wrap::after {
-    content: '';
-    position: absolute;
-    inset: -40px;
-    background: radial-gradient(
-      circle,
-      rgba(99, 102, 241, 0.12) 0%,
-      transparent 70%
-    );
-    filter: blur(20px);
-    z-index: -1;
-  }
-
-  .icon-wrap img {
-    width: 96px;
-    height: 96px;
-    border-radius: 22px;
-  }
-
-  h1 {
-    font-size: 3.5rem;
-    font-weight: 700;
-    letter-spacing: -0.045em;
-    color: #fafafa;
-    line-height: 1;
-  }
-
-  .tagline {
-    font-size: 1.15rem;
-    color: #71717a;
-    font-weight: 400;
-  }
-
-  /* Demo */
-  .demo {
-    width: 100%;
-    max-width: 640px;
-    position: relative;
-  }
-
-  .demo img {
-    width: 100%;
-    height: auto;
-    border-radius: 14px;
-    border: 1px solid rgba(255, 255, 255, 0.06);
-    box-shadow:
-      0 4px 24px rgba(0, 0, 0, 0.4),
-      0 0 48px rgba(99, 102, 241, 0.06);
-  }
-
-  /* Features */
-  .features {
-    display: flex;
-    gap: 0.75rem;
-  }
-
-  .feature {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.75rem;
-    padding: 1rem 1.25rem;
-    background: rgba(255, 255, 255, 0.025);
-    border: 1px solid rgba(255, 255, 255, 0.055);
-    border-radius: 14px;
-    min-width: 180px;
-    transition: border-color 0.25s ease;
-  }
-
-  .feature:hover {
-    border-color: rgba(255, 255, 255, 0.1);
-  }
-
-  .feature svg {
-    width: 22px;
-    height: 22px;
-    flex-shrink: 0;
-    margin-top: 1px;
-    color: #6366f1;
-  }
-
-  .feature h3 {
-    font-size: 0.9rem;
-    font-weight: 600;
-    color: #e4e4e7;
-    margin-bottom: 0.15rem;
-  }
-
-  .feature p {
-    font-size: 0.8rem;
-    color: #71717a;
-    line-height: 1.35;
-  }
-
-  /* CTA */
-  .cta {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 0.75rem;
-  }
-
-  .download {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.6rem;
-    padding: 0.85rem 2rem;
-    background: linear-gradient(135deg, #6366f1, #8b5cf6);
-    color: white;
-    text-decoration: none;
-    border-radius: 13px;
-    font-weight: 600;
-    font-size: 0.95rem;
-    letter-spacing: -0.01em;
-    transition: all 0.25s ease;
-    box-shadow:
-      0 1px 2px rgba(0, 0, 0, 0.3),
-      0 0 24px rgba(99, 102, 241, 0.15);
-  }
-
-  .download:hover {
-    box-shadow:
-      0 1px 2px rgba(0, 0, 0, 0.3),
-      0 0 40px rgba(99, 102, 241, 0.25);
-    transform: translateY(-1px);
-  }
-
-  .download:active {
-    transform: translateY(0);
-  }
-
-  .download svg {
-    width: 18px;
-    height: 18px;
-  }
-
-  .meta {
-    font-size: 0.78rem;
-    color: #3f3f46;
-    letter-spacing: 0.01em;
-  }
-
-  /* Footer */
-  footer {
-    margin-top: 1rem;
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-  }
-
-  footer a {
-    color: #52525b;
-    text-decoration: none;
-    font-size: 0.8rem;
-    display: inline-flex;
-    align-items: center;
-    transition: color 0.2s ease;
-  }
-
-  footer a:hover {
-    color: #a1a1aa;
-  }
-
-  .dot {
-    width: 3px;
-    height: 3px;
-    border-radius: 50%;
-    background: #27272a;
-  }
-
-  /* Mobile */
-  @media (max-width: 700px) {
-    main {
-      padding: 3rem 1.5rem 5rem;
-      gap: 1.75rem;
-    }
-
-    .demo {
-      max-width: 100%;
-    }
-
-    h1 {
-      font-size: 2.5rem;
-    }
-
-    .tagline {
-      font-size: 1rem;
-    }
-
-    .features {
-      flex-direction: column;
-      width: 100%;
-      max-width: 320px;
-    }
-
-    .feature {
-      min-width: unset;
-    }
-
-    footer {
-      position: relative;
-      bottom: unset;
-      flex-wrap: wrap;
-      justify-content: center;
-      margin-top: 1rem;
-    }
-  }
+  @media (max-width: 350px) { nav { gap: 10px; font-size: 12px; } }
 </style>

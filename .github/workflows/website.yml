@@ -1,0 +1,122 @@
+name: Website
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'website/**'
+      - '.github/workflows/website.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'website/**'
+      - '.github/workflows/website.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  WRANGLER_VERSION: '4.173.1'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: website
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - name: Check the release download link
+        run: grep -Fq 'href="https://github.com/nickshatilo/snapper/releases/latest/download/Snapper-latest.dmg"' dist/index.html
+      - run: npx playwright install --with-deps --only-shell chromium webkit
+      - run: npm test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: website-dist
+          path: website/dist
+          retention-days: 7
+
+  # Uploads a preview version for pull requests from this repository. Forks
+  # don't receive secrets, so their pull requests only run the build.
+  preview:
+    needs: build
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: website-dist
+          path: website/dist
+      - name: Upload preview version
+        id: wrangler
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: ${{ env.WRANGLER_VERSION }}
+          workingDirectory: website
+          command: versions upload --preview-alias pr-${{ github.event.pull_request.number }}
+      - name: Comment the preview URL
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTPUT: ${{ steps.wrangler.outputs.command-output }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          URL="$(printf '%s\n' "$OUTPUT" | grep -oE 'https://pr-[^ ]+\.workers\.dev' | head -n1)"
+          if [ -z "$URL" ]; then
+            URL="$(printf '%s\n' "$OUTPUT" | grep -oE 'https://[^ ]+\.workers\.dev' | head -n1)"
+          fi
+          if [ -z "$URL" ]; then
+            echo "No preview URL in the Wrangler output." >&2
+            exit 0
+          fi
+          echo "Preview: $URL" >> "$GITHUB_STEP_SUMMARY"
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --edit-last --create-if-none \
+            --body "Website preview for ${SHA:0:7}: $URL"
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://snapper.tools
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: website-dist
+          path: website/dist
+      - name: Deploy to Cloudflare
+        id: wrangler
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: ${{ env.WRANGLER_VERSION }}
+          workingDirectory: website
+          command: deploy
+      - name: Verify the production domains
+        run: |
+          for host in snapper.tools www.snapper.tools; do
+            curl --fail --silent --show-error --retry 5 --retry-all-errors \
+              --max-time 20 "https://$host/" -o "$RUNNER_TEMP/$host.html"
+            grep -Fq 'Snapper-latest.dmg' "$RUNNER_TEMP/$host.html"
+          done
