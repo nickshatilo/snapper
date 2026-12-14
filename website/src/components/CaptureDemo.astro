@@ -1,6 +1,6 @@
 ---
 const modes = [
-  { id: "area", name: "Area", hint: "Move the frame or drag a corner, then press Capture." },
+  { id: "area", name: "Area", hint: "Tap to move the frame. Drag a corner to resize." },
   { id: "screen", name: "Screen", path: "M4 4h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM12 18v3m-4 0h8", hint: "Screen captures the whole scene." },
   { id: "window", name: "Window", path: "M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM2 9h20M6 6.5h.2m3 0h.2", hint: "Window captures just the photo window." },
   { id: "scroll", name: "Scroll", path: "M7 3v18l-4-4m4 4 4-4m6 4V3l-4 4m4-4 4 4", hint: "Scroll through the photos. Capture them in one image." },
@@ -16,6 +16,7 @@ const modes = [
         {["nw", "ne", "sw", "se"].map(corner => <i data-corner={corner}></i>)}
         <span id="dimensions"></span>
       </div>
+      <div class="lens" hidden aria-hidden="true"><canvas width="192" height="192"></canvas></div>
       <div class="photo">
         <div class="bar">Preview</div>
         <img class="window-image" src="/lake.webp" alt="" draggable="false" loading="lazy" />
@@ -27,6 +28,13 @@ const modes = [
       </div>
       <div class="quote"><mark>Alpine lake</mark></div>
     </div>
+    <button type="button" class="sound" hidden aria-pressed="false" aria-label="Capture sound" title="Capture sound">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3 9h4l5-4v14l-5-4H3Z"/>
+        <path class="mute" d="M16 10l5 5m0-5-5 5"/>
+        <path class="waves" d="M16 9q3 3 0 6m3-9q6 6 0 12"/>
+      </svg>
+    </button>
     <button type="button" class="location" aria-label="Change scene. Currently Alpine lake">
       <span>Alpine lake</span>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -55,13 +63,31 @@ const modes = [
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 5V11Q20 14 17 14H4M9 9L4 14L9 19"/></svg>
       </button>
     </div>
+    <div class="countdown" hidden aria-hidden="true">
+      <svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="29" pathLength="1" /></svg>
+      <span></span>
+    </div>
     <div class="result" hidden>
-      <div class="print">
-        <canvas aria-label="Captured sample"></canvas>
-        <strong class="text-result" hidden></strong>
-      </div>
+      <button type="button" class="print" aria-label="Show capture details" aria-pressed="false">
+        <span class="paper">
+          <span class="front">
+            <canvas aria-label="Captured sample"></canvas>
+            <strong class="text-result" hidden></strong>
+            <span class="caption"><em></em><span class="serial"></span></span>
+          </span>
+          <span class="reverse" aria-hidden="true">
+            <img src="/mark.svg" alt="" width="24" height="24" />
+            <strong></strong><span class="specs"></span>
+          </span>
+        </span>
+      </button>
       <div class="actions">
         <button type="button" class="again">Back</button>
+        <button type="button" class="pin" aria-label="Pin this capture" title="Pin this capture">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 3l7 7m-6-6-6 5-5 1 10 10 1-5 5-6M9 15l-6 6"/>
+          </svg>Pin
+        </button>
         <a class="save" download>Save PNG ↓</a>
       </div>
     </div>
@@ -71,6 +97,15 @@ const modes = [
     <p id="finished"></p>
   </div>
 </fieldset>
+
+<aside class="reference" aria-label="Pinned sample" hidden>
+  <button type="button" class="move-pin" aria-label="Move pinned capture with arrow keys. Escape to unpin.">
+    <canvas hidden></canvas>
+    <strong hidden></strong>
+    <span></span>
+  </button>
+  <button type="button" class="unpin" aria-label="Unpin capture">×</button>
+</aside>
 
 <script src="./capture.ts"></script>
 
@@ -83,8 +118,75 @@ const modes = [
   .art { display: block; width: 100%; height: 100%; object-fit: cover; user-select: none; }
   .location { position: absolute; top: 10px; right: 12px; display: flex; align-items: center; gap: 7px; color: white; font-size: 13px; font-weight: 550; padding: 8px 13px; border-radius: 22px; background: #101923b8; }
   .location svg { width: 16px; }
+  .sound:not([hidden]) {
+    position: absolute;
+    top: 5px;
+    left: 7px;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    border: 5px solid transparent;
+    background: #101923b8 padding-box;
+    color: white;
+  }
+  .sound[aria-pressed="true"] { background: var(--blue-solid) padding-box; }
+  .sound[aria-pressed="true"] .mute, .sound[aria-pressed="false"] .waves,
+  .desktop:has(.result:not([hidden])) .sound { display: none; }
+  .sound svg { pointer-events: none; }
+  .demo:has(#area:checked) .art { cursor: crosshair; }
   .selection { position: absolute; cursor: grab; touch-action: none; user-select: none; outline: 1.5px solid white; box-shadow: 0 0 0 1px #0003, 0 0 0 120cqw #07132251; }
   .selection:active { cursor: grabbing; }
+  .selection::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0;
+    background: linear-gradient(to right, #fff8 1px, transparent 1px) 0 0 / 33.333% 100%,
+                linear-gradient(to bottom, #fff8 1px, transparent 1px) 0 0 / 100% 33.333%;
+  }
+  .selection:active::before { opacity: 1; }
+  .lens {
+    position: absolute;
+    left: 0;
+    top: 0;
+    pointer-events: none;
+    width: clamp(72px, 12cqw, 104px);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    overflow: hidden;
+    background: #222631;
+    border: 3px solid white;
+    box-shadow: 0 6px 20px #0005, 0 1px 5px #0004;
+  }
+  .lens canvas { display: block; width: 100%; }
+  .lens::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(white,white) center / 100% 1px no-repeat,
+                linear-gradient(white,white) center / 1px 100% no-repeat;
+    filter: drop-shadow(0 1px 1px #0009);
+  }
+  .countdown {
+    position: absolute;
+    left: 50%;
+    top: 42%;
+    transform: translate(-50%, -50%);
+    width: clamp(56px, 9cqw, 84px);
+    aspect-ratio: 1;
+    display: grid;
+    place-items: center;
+    background: #0c1524ce;
+    border-radius: 50%;
+    color: white;
+    font: 550 clamp(21px, 3.5cqw, 34px) var(--mono);
+    pointer-events: none;
+  }
+  .countdown svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+  .countdown circle { fill: none; stroke: white; stroke-width: 2; stroke-linecap: round; stroke-dasharray: 1; }
   .selection:focus-visible { outline: 2px solid #a6ceff; }
   .selection i { position: absolute; width: 44px; height: 44px; display: grid; place-items: center; cursor: nwse-resize; }
   .selection i::before { content: ""; width: 10px; height: 10px; border-radius: 3px; background: white; box-shadow: 0 1px 3px #0003; }
@@ -116,23 +218,127 @@ const modes = [
   .controls, .actions { gap: 2px; position: absolute; left: 50%; transform: translateX(-50%); bottom: 3.5cqw; padding: 7px; background: var(--palette); backdrop-filter: blur(24px) saturate(155%); border-radius: 19px; box-shadow: 0 10px 32px #07132642, inset 0 0 0 1px #ffffff38; }
   label, .delay { position: relative; flex-direction: column; width: 60px; height: 52px; gap: 4px; font-size: 12px; font-weight: 520; border-radius: 12px; }
   label svg, .symbol { width: 21px; height: 21px; }
+  label svg, .symbol, .delay svg, .delay span { pointer-events: none; }
   .symbol { background: currentColor; mask: url(/mark.svg) center/contain no-repeat; }
   input, select { cursor: pointer; opacity: 0; position: absolute; inset: 0; width: 100%; height: 100%; }
   label:has(:checked) { color: var(--active-ink); background: var(--active); }
   .delay { width: 46px; gap: 0; }
   .delay svg { width: 19px; }
   .delay::before { content: ""; position: absolute; height: 28px; left: 1px; border-left: 1px solid var(--line); }
-  .capture, .save { white-space: nowrap; gap: 8px; background: #2453ff; color: white; border-radius: 12px; height: 42px; min-width: 108px; font-size: 14px; font-weight: 560; padding: 0 12px; margin-right: 4px; }
+  .capture, .save { white-space: nowrap; gap: 8px; background: var(--blue-solid); color: white; border-radius: 12px; height: 42px; min-width: 108px; font-size: 14px; font-weight: 560; padding: 0 12px; margin-right: 4px; }
   .capture svg { width: 16px; }
+  .save:not([hidden]) { display: grid; place-items: center; }
   label:has(:focus-visible), .delay:has(:focus-visible) { outline: 2px solid var(--blue); }
   .hints { margin-top: 16px; font-size: 14px; color: var(--muted); min-height: 1.5em; text-wrap: balance; }
+  .controls[inert], .location[inert], .demo:has(.countdown:not([hidden])) #dimensions { visibility: hidden; }
   .result { position: absolute; inset: 0; background: #07162966; backdrop-filter: blur(7px); }
   .result:not([hidden]) { display: grid; place-items: center; padding-bottom: 12cqw; }
-  .print { background: white; padding: 2px; border-radius: 10px; box-shadow: 0 20px 36px #0004; transform: rotate(-5deg); }
-  canvas { max-width: 60cqw; max-height: 31cqw; border-radius: 8px; display: block; }
-  .text-result { font: italic 4cqw Georgia, serif; color: #131313; padding: 2cqw; }
+  .print { transform: rotate(-4deg); border-radius: 9px; }
+  .paper { display: block; position: relative; }
+  .front, .reverse {
+    display: grid;
+    place-items: center;
+    border-radius: 9px;
+    background: #fff;
+    box-shadow: 0 20px 36px #0004, 0 3px 6px #0002;
+    color: #141821;
+    -webkit-backface-visibility: hidden;
+    backface-visibility: hidden;
+    padding: clamp(6px, 1cqw, 10px);
+  }
+  .front { min-width: 190px; min-height: 104px; transform: perspective(950px) rotateY(0deg); }
+  .print:disabled .caption, .front [hidden] { display: none; }
+  .front canvas { max-width: 55cqw; max-height: 27cqw; border-radius: 3px; display: block; }
+  .text-result { font: italic clamp(20px, 4cqw, 36px) Georgia, serif; padding: 2cqw; }
+  .caption {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    padding: 8px 3px 1px;
+    font: italic clamp(14px, 2cqw, 19px) Georgia, serif;
+  }
+  .serial { color: var(--blue-solid); font: 600 11px var(--mono); display: flex; align-items: center; gap: 5px; }
+  .serial::before { content: ""; width: 16px; height: 16px; background: currentColor; mask: url(/mark.svg) center/contain no-repeat; }
+  .reverse {
+    position: absolute;
+    inset: 0;
+    transform: perspective(950px) rotateY(180deg);
+    align-content: center;
+    gap: 6px;
+    font-size: 15px;
+    background: radial-gradient(#16358018 .8px, transparent 1px) 0 0 / 10px 10px, #fff;
+  }
+  .reverse img { transform: rotate(-8deg); }
+  .specs { font: 11px var(--mono); color: #52596a; }
+  .print[aria-pressed="true"] .front { transform: perspective(950px) rotateY(-180deg); }
+  .print[aria-pressed="true"] .reverse { transform: perspective(950px) rotateY(0deg); }
+  .paper [aria-hidden="true"] { visibility: hidden; }
+  .print:disabled { cursor: default; }
   .actions { font-size: 14px; font-weight: 550; }
-  .again { padding: 10px 16px; }
+  .again { padding: 10px 12px; }
+  .pin:not([hidden]) { display: flex; align-items: center; gap: 4px; padding: 10px 12px 10px 6px; }
+  .pin svg { pointer-events: none; }
+  .reference {
+    position: fixed;
+    right: 24px;
+    bottom: 24px;
+    width: clamp(132px, 22vw, 218px);
+    height: fit-content;
+    z-index: 8;
+    user-select: none;
+    filter: drop-shadow(0 10px 16px #09102838) drop-shadow(0 2px 3px #09102820);
+  }
+  .move-pin {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    padding: 6px;
+    border-radius: 7px;
+    background: white;
+    color: #141821;
+    cursor: grab;
+    touch-action: none;
+    rotate: 3deg;
+    font: italic 15px Georgia, serif;
+  }
+  .move-pin canvas { width: 100%; max-height: min(25vh, 185px); object-fit: contain; border-radius: 3px; }
+  .move-pin strong { padding: 19px 0; font-size: 19px; font-weight: normal; }
+  .move-pin span { padding: 6px 0 2px; }
+  .move-pin::before {
+    content: "";
+    position: absolute;
+    top: -8px;
+    width: 17px;
+    height: 17px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 30% 25%, #fff, #ff8090 14%, #f72d49 40%, #aa0f28 90%);
+    box-shadow: 1px 3px #84182a, 2px 5px 5px #09081366;
+  }
+  .move-pin:active { cursor: grabbing; }
+  .unpin {
+    position: absolute;
+    right: -14px;
+    top: -16px;
+    width: 40px;
+    height: 40px;
+    border: 6px solid transparent;
+    border-radius: 50%;
+    background: #15181e padding-box;
+    color: white;
+    font-size: 21px;
+    line-height: 1;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .move-pin, .pin svg, .unpin { transition: transform 155ms var(--ease); }
+    .move-pin:active:not(:focus-visible) { transform: rotate(-6deg) scale(1.035); }
+    .unpin:active:not(:focus-visible) { transform: scale(.91); }
+    @media (hover: hover) and (pointer: fine) {
+      .pin:hover svg { transform: rotate(-25deg) translateY(-2px); }
+      .unpin:hover { transform: scale(1.08); }
+    }
+  }
   @container (max-width: 610px) {
     .scene { aspect-ratio: 1.18; }
     .controls { width: calc(100% - 12px); bottom: 8px; padding: 4px; gap: 1px; border-radius: 14px; }
@@ -144,17 +350,34 @@ const modes = [
     .capture svg { display: none; }
     .photo img { max-width: 55cqw; max-height: 37cqw; }
     .bar::before { display: none; }
+    .sound:not([hidden]) { top: 0; left: 0; border-width: 7px; }
     .location { top: 4px; right: 5px; font-size: 11px; padding: 6px 10px; }
     .hints { min-height: 3em; }
     .result:not([hidden]) { padding-bottom: 20cqw; }
-    canvas { max-height: 43cqw; max-width: 73cqw; }
+    .front canvas { max-height: 40cqw; max-width: 72cqw; }
   }
   @media (hover: hover) and (pointer: fine) {
     label:hover:not(:has(:checked)), .delay:hover { background: var(--line); }
-    .capture:hover, .save:hover { background: #1943e9; }
+    .capture:hover, .save:hover { background: color-mix(in srgb, var(--blue-solid) 88%, black); }
   }
   @media (prefers-reduced-motion: no-preference) {
-    .capture, .save, .again, .location { transition: transform 130ms var(--ease); }
-    button:active:not(:focus-visible), .save:active:not(:focus-visible) { transform: scale(.97); }
+    .selection::before { transition: opacity 130ms ease; }
+    .print.animate :is(.front, .reverse) {
+      transition: transform 270ms cubic-bezier(.45, 0, .35, 1), visibility 0s 125ms;
+    }
+    .print { transition: scale 145ms var(--ease), rotate 180ms var(--ease); }
+    .print:active:not(:focus-visible) { scale: .97; }
+    @media (hover: hover) and (pointer: fine) {
+      .print:hover:not(:active, :disabled) { scale: 1.025; rotate: 2deg; }
+    }
+    label svg, .symbol, .delay svg, .selection i::before { transition: transform 140ms var(--ease); }
+    label:active:not(:has(:focus-visible)) :is(svg, .symbol), .delay:active svg { transform: scale(.9); }
+    .selection:active i::before { transform: scale(1.25); }
+    @media (hover: hover) and (pointer: fine) {
+      label:hover:not(:active) :is(svg, .symbol), .delay:hover svg { transform: translateY(-2px); }
+      .selection i:hover::before { transform: scale(1.35); }
+    }
+    .capture, .save, .again, .sound, .location { transition: transform 130ms var(--ease); }
+    button:not(.print):active:not(:focus-visible), .save:active:not(:focus-visible) { transform: scale(.97); }
   }
 </style>

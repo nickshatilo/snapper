@@ -1,0 +1,100 @@
+<section id="shortcuts" aria-label="Default keyboard shortcuts">
+  {[
+    ["Screen", "Save the whole screen in one shot.", "M4 4H20Q22 4 22 6V16Q22 18 20 18H4Q2 18 2 16V6Q2 4 4 4ZM12 18V21M8 21H16"],
+    ["Area", "Drag a frame. Hold Space to move it.", "M3 9V5Q3 3 5 3H9M15 3H19Q21 3 21 5V9M21 15V19Q21 21 19 21H15M9 21H5Q3 21 3 19V15M12 9V15M9 12H15"],
+    ["Palette", "Choose a mode with 1–5, then press Return.", "M9 9V6A3 3 0 1 0 6 9H18A3 3 0 1 0 15 6V18A3 3 0 1 0 18 15H6A3 3 0 1 0 9 18Z"]
+  ].map(([name, tip, path], i) => (
+    <details name="shortcut">
+      <summary aria-label={`${name}, Command Shift ${i+3}`}>
+        <span><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d={path}/></svg>{name}</span>
+        <span class="keys"><kbd>⌘</kbd><kbd>⇧</kbd><kbd>{i+3}</kbd></span>
+      </summary>
+      <div class="peek">
+        <div class="sample" aria-hidden="true">
+          {name === "Area" && <i></i>}
+          {name === "Palette" && <img src="/app/palette.png" alt="" width="986" height="132" loading="lazy" />}
+        </div>
+        {tip}
+      </div>
+    </details>
+  ))}
+</section>
+
+<script>
+  const shortcuts = document.querySelector<HTMLElement>("#shortcuts")!;
+  shortcuts.querySelectorAll("summary").forEach(summary => {
+    summary.addEventListener("click", () => {
+      summary.parentElement!.classList.toggle("below", summary.getBoundingClientRect().top < 205);
+    });
+  });
+  function dismiss(event: Event) {
+    const open = shortcuts.querySelector<HTMLDetailsElement>("details[open]");
+    if (open && !open.contains(event.target as Node)) open.open = false;
+  }
+  document.addEventListener("pointerdown", dismiss);
+  document.addEventListener("focusin", dismiss);
+  shortcuts.addEventListener("keydown", event => {
+    const open = shortcuts.querySelector<HTMLDetailsElement>("details[open]");
+    if (event.key === "Escape" && open) {
+      open.open = false;
+      open.querySelector("summary")!.focus({ preventScroll: true });
+    }
+  });
+</script>
+
+<style>
+  section, summary, span { display: flex; align-items: center; }
+  section { scroll-margin-block-start: 210px; justify-content: space-between; padding-block: 18px; border-block: 1px solid var(--line); }
+  details { position: relative; }
+  summary, span { gap: 9px; font-weight: 530; }
+  summary { min-height: 46px; cursor: pointer; list-style: none; user-select: none; }
+  summary::-webkit-details-marker { display: none; }
+  .keys { gap: 4px; }
+  kbd { display: grid; place-items: center; font: 500 15px system-ui, sans-serif; min-width: 26px; height: 26px; border-radius: 5px; background: var(--line); box-shadow: 0 2px var(--line); }
+  details[open] summary { color: var(--blue); }
+  details[open] kbd { background: var(--active); color: var(--active-ink); }
+  .peek {
+    position: absolute;
+    z-index: 3;
+    bottom: calc(100% + 10px);
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(250px, 88vw);
+    padding: 6px 6px 12px;
+    background: var(--paper);
+    border-radius: 16px;
+    box-shadow: 0 12px 38px #09112828, 0 1px 5px #0911281a, 0 0 0 1px var(--line);
+    text-align: center;
+    font-size: 13px;
+    text-wrap: balance;
+    transform-origin: center bottom;
+  }
+  details:first-child .peek { left: 0; transform: none; transform-origin: 20% bottom; }
+  details:last-child .peek { left: auto; right: 0; transform: none; transform-origin: 80% bottom; }
+  details.below .peek { top: calc(100% + 10px); bottom: auto; transform-origin: center top; }
+  .sample { display: grid; place-items: center; aspect-ratio: 2; background: url(/lake.webp) center/cover #16344d; border-radius: 11px; margin-bottom: 10px; overflow: hidden; }
+  .sample i { width: 52%; height: 58%; border: 2px solid white; box-shadow: 0 0 0 200px #070d2590; border-radius: 3px; }
+  .sample img { width: 93%; height: auto; }
+  @media (prefers-reduced-motion: no-preference) {
+    kbd { transition: transform 145ms var(--ease); }
+    kbd:nth-child(2) { transition-delay: 24ms; }
+    kbd:nth-child(3) { transition-delay: 48ms; }
+    @media (hover: hover) and (pointer: fine) {
+      summary:hover { color: var(--blue); }
+      summary:hover kbd { transform: translateY(-3px); }
+    }
+    summary:active:not(:focus-visible) kbd { transform: translateY(2px) scale(.96); transition-delay: 0s; }
+  }
+  @media (max-width: 760px) {
+    section { padding-block: 9px; font-size: 13px; }
+    summary, span { gap: 5px; }
+    svg { width: 16px; }
+    .keys { gap: 2px; }
+    kbd { min-width: 18px; height: 21px; font-size: 12px; }
+  }
+  @media (max-width: 495px) {
+    section { padding-block: 14px; }
+    summary { flex-direction: column; }
+    kbd { min-width: 21px; }
+  }
+</style>

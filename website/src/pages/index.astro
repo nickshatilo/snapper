@@ -1,5 +1,7 @@
 ---
 import AppTour from "../components/AppTour.astro";
+import Shortcuts from "../components/Shortcuts.astro";
+import Stickers from "../components/Stickers.astro";
 import LiftPhoto from "../components/LiftPhoto.astro";
 import CaptureDemo from "../components/CaptureDemo.astro";
 
@@ -69,7 +71,7 @@ const dmg = "https://github.com/nickshatilo/snapper/releases/latest/download/Sna
 
   <body>
     <header>
-      <a href="/" class="brand"><img src="/mark.svg" alt="" width="38" height="38" />Snapper</a>
+      <a class="brand" href="/"><img src="/mark.svg" alt="" width="38" height="38" />Snapper</a>
       <nav aria-label="Main">
         <a href="#tools">Features</a>
         <a href="#shortcuts">Shortcuts</a>
@@ -85,7 +87,9 @@ const dmg = "https://github.com/nickshatilo/snapper/releases/latest/download/Sna
     <main>
       <section class="hero">
         <div class="intro">
-          <h1>Keep the<br /> <em>good part.</em></h1>
+          <h1>Keep the<br /> <em>good part.<svg class="swash" aria-hidden="true" viewBox="0 0 170 20" fill="none">
+            <path d="M4 13 Q62 0 165 7 Q110 8 73 16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.5" pathLength="1"/>
+          </svg></em></h1>
           <p>Capture, annotate, and copy text<br /> from anywhere on your Mac.</p>
           <a class="download" href={dmg}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -95,27 +99,18 @@ const dmg = "https://github.com/nickshatilo/snapper/releases/latest/download/Sna
           </a>
           <small>Free &amp; open source &nbsp;·&nbsp; macOS 14+</small>
         </div>
-        <LiftPhoto />
+        <div class="playground"><LiftPhoto /><Stickers /></div>
       </section>
-      <dl id="shortcuts" aria-label="Default keyboard shortcuts">
-        {[
-          ["Screen", "M4 4H20Q22 4 22 6V16Q22 18 20 18H4Q2 18 2 16V6Q2 4 4 4ZM12 18V21M8 21H16"],
-          ["Area", "M3 9V5Q3 3 5 3H9M15 3H19Q21 3 21 5V9M21 15V19Q21 21 19 21H15M9 21H5Q3 21 3 19V15M12 9V15M9 12H15"],
-          ["Palette", "M9 9V6A3 3 0 1 0 6 9H18A3 3 0 1 0 15 6V18A3 3 0 1 0 18 15H6A3 3 0 1 0 9 18Z"]
-        ].map(([name, path], i) => (
-          <div>
-            <dt><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d={path}/></svg>{name}</dt>
-            <dd aria-label={`Command Shift ${i+3}`}><kbd>⌘</kbd><kbd>⇧</kbd><kbd>{i+3}</kbd></dd>
-          </div>
-        ))}
-      </dl>
+      <Shortcuts />
       <section id="features">
-        <h2>Try a capture.</h2>
+        <h2>Try a <span class="highlight">capture.</span></h2>
         <p>Use a sample photo below. Your screen stays private.</p>
         <CaptureDemo />
       </section>
       <section id="tools">
-        <h2>After the shot.</h2>
+        <h2>After the <span class="circled">shot.<svg aria-hidden="true" viewBox="0 0 150 85" fill="none">
+          <path d="M111 12C73 0 12 13 6 46C0 84 127 96 143 43C153 7 87 2 52 16" pathLength="1" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>
+        </svg></span></h2>
         <p>Click a capture thumbnail to open the editor, or drag it straight into a chat.</p>
         <AppTour />
       </section>
@@ -150,6 +145,7 @@ const dmg = "https://github.com/nickshatilo/snapper/releases/latest/download/Sna
       <a href="https://x.com/nickshatilo">X ↗</a>
       <a href="mailto:shatilo.nick@gmail.com">Contact</a>
     </footer>
+    <script src="../components/motion.ts"></script>
     <script>
       const root = document.documentElement;
       const system = matchMedia("(prefers-color-scheme: dark)");
@@ -173,7 +169,8 @@ const dmg = "https://github.com/nickshatilo/snapper/releases/latest/download/Sna
     --paper: #fbfaf7;
     --ink: #12161c;
     --muted: #595b60;
-    --blue: #2453ff;
+    --blue-solid: #2453ff;
+    --blue: var(--blue-solid);
     --line: #11162122;
     --palette: #ffffffe0;
     --active: #ebeefa;
@@ -199,31 +196,59 @@ const dmg = "https://github.com/nickshatilo/snapper/releases/latest/download/Sna
     -webkit-font-smoothing: antialiased;
   }
   header, main, footer { width: min(1120px, 90%); margin-inline: auto; }
-  header, nav, footer, .brand, .download, dl, dl div, dt, dd, #theme { display: flex; align-items: center; }
-  header, dl { justify-content: space-between; }
-  header { padding-block: clamp(20px, 3vw, 40px); }
+  header, nav, footer, .brand, .download, #theme { display: flex; align-items: center; }
+  header { justify-content: space-between; padding-block: clamp(20px, 3vw, 40px); }
   nav, footer { gap: clamp(20px, 3vw, 36px); font-size: 15px; font-weight: 500; }
+  html[data-theme="dark"] .brand img { filter: brightness(1.7) saturate(.7); }
   .brand { gap: 10px; font-size: 28px; font-weight: 700; letter-spacing: -.055em; }
   #theme { background: none; border: 0; cursor: pointer; color: inherit; justify-content: center; width: 44px; height: 44px; margin-inline: -12px; }
   .sun { display: none; }
   html[data-theme="dark"] .sun { display: block; }
   html[data-theme="dark"] .moon { display: none; }
-  html[data-theme="dark"] .brand img { filter: brightness(1.7) saturate(.7); }
   a { text-decoration: none; color: inherit; }
   :global(:focus-visible) { outline: 3px solid var(--blue); outline-offset: 4px; }
+  .playground { position: relative; min-width: 0; }
   .hero { display: grid; grid-template-columns: 48% 49.5%; justify-content: space-between; align-items: center; padding: clamp(64px, 6vw, 88px) 0 clamp(58px, 7vw, 100px); }
   h1, h2 { font-weight: 650; letter-spacing: -.065em; }
   h1 { font-size: min(8.55vw, 106px); line-height: .96; letter-spacing: -.072em; }
   h1 em { font: italic 1.09em/.92 Georgia, "Times New Roman", serif; letter-spacing: -.064em; color: var(--blue); white-space: nowrap; }
+  h1 em, .circled, .highlight, nav a { position: relative; }
+  .swash { position: absolute; width: 35%; left: 67%; bottom: .026em; pointer-events: none; }
+  .circled { margin-left: .14em; }
+  .circled svg { pointer-events: none; position: absolute; width: 135%; left: -17%; top: -4%; color: var(--blue); }
+  .swash, .circled svg { stroke-dasharray: 1; }
+  .hero:has(.lift[aria-pressed="false"]) .swash { stroke-dashoffset: 1; }
+  .highlight { isolation: isolate; }
+  .highlight::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 56% -2% 7% 0;
+    border-radius: 12% 8% 18% 6%;
+    background: var(--blue);
+    opacity: .21;
+    rotate: -2deg;
+    transform-origin: left center;
+  }
+  nav a::before, nav a::after {
+    content: "";
+    position: absolute;
+    inset: -3px -7px;
+    pointer-events: none;
+    opacity: 0;
+    color: var(--blue);
+    --edge: linear-gradient(currentColor 0 0);
+    background: var(--edge) left top/6px 1.5px, var(--edge) left top/1.5px 6px,
+                var(--edge) right top/6px 1.5px, var(--edge) right top/1.5px 6px;
+    background-repeat: no-repeat;
+  }
+  nav a::after { rotate: 180deg; }
+  nav a:active::before, nav a:active::after { opacity: 1; }
   p { color: var(--muted); text-wrap: pretty; }
   .intro p { margin: 26px 0 34px; font-size: clamp(17px, 1.8vw, 22px); line-height: 1.43; letter-spacing: -.022em; }
   .download { width: fit-content; min-height: 54px; padding: 14px 23px; gap: 10px; border-radius: 40px; background: var(--ink); color: var(--paper); font-size: 17px; font-weight: 560; letter-spacing: -.02em; }
   small { display: block; font-size: 14px; color: var(--muted); margin-top: 14px; }
-  dl, .workflow, footer { border-top: 1px solid var(--line); }
-  dl { padding-block: 27px; border-bottom: 1px solid var(--line); }
-  dl div, dt { gap: 9px; font-weight: 530; }
-  dd { gap: 4px; }
-  kbd { display: inline-grid; place-items: center; font: 500 15px system-ui, sans-serif; min-width: 26px; height: 26px; border-radius: 5px; background: var(--line); }
+  .workflow, footer { border-top: 1px solid var(--line); }
   #tools { padding-block: clamp(48px, 6vw, 84px); border-top: 1px solid var(--line); }
   #tools h2, #tools > p { text-align: center; }
   #tools > p { margin-bottom: clamp(26px, 4vw, 48px); }
@@ -242,10 +267,34 @@ const dmg = "https://github.com/nickshatilo/snapper/releases/latest/download/Sna
   footer a:first-child { margin-right: auto; }
   @media (hover: hover) and (pointer: fine) {
     a:not(.download):hover, summary:hover, #theme:hover { color: var(--blue); }
-    .download:hover { background: #2453ff; color: white; }
+    nav a:hover::before, nav a:hover::after { opacity: 1; }
+    .download:hover { background: var(--blue-solid); color: white; }
   }
   @media (prefers-reduced-motion: no-preference) {
-    .download { transition: transform 140ms var(--ease); }
+    @supports (animation-timeline: view()) {
+      .highlight::before, .circled svg {
+        animation: mark linear both;
+        animation-timeline: view();
+        animation-range: entry 0% cover 24%;
+      }
+      @keyframes mark {
+        from { transform: scaleX(.05); }
+        to { transform: scaleX(1); }
+      }
+      .circled svg { animation-name: draw; }
+      @keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+    }
+    .hero:has(.lift.pointer) .swash { transition: stroke-dashoffset 280ms var(--ease); }
+    nav a::before, nav a::after { transition: opacity 140ms ease, scale 175ms var(--ease); }
+    nav a:not(:hover, :active)::before, nav a:not(:hover, :active)::after { scale: 1.25; }
+    .download, #theme, .brand img, .download svg, summary::after { transition: transform 140ms var(--ease); }
+    #theme:active:not(:focus-visible) { transform: scale(.9); }
+    summary:active:not(:focus-visible)::after { transform: scale(.84); }
+    @media (hover: hover) and (pointer: fine) {
+      .brand:hover img { transform: rotate(-8deg) translateY(-2px); }
+      .download:hover svg { transform: translateY(2px); }
+      #theme:hover svg { rotate: 12deg; }
+    }
     .download:active:not(:focus-visible) { transform: scale(.97); }
   }
   @media (max-width: 760px) {
@@ -253,24 +302,17 @@ const dmg = "https://github.com/nickshatilo/snapper/releases/latest/download/Sna
     .brand { gap: 6px; font-size: 21px; }
     .brand img { width: 29px; height: 29px; }
     nav, footer { gap: 14px; font-size: 13px; }
-    .hero { grid-template-columns: 1fr; gap: 50px; padding-block: 28px 36px; }
+    .hero { grid-template-columns: 1fr; gap: 50px; padding-block: 28px 54px; }
     .intro { text-align: center; }
     h1 { font-size: clamp(50px, 13vw, 78px); }
     .intro p { margin: 18px auto 22px; font-size: 17px; }
     .download { margin-inline: auto; font-size: 16px; }
     small { margin-top: 11px; font-size: 13px; }
-    dl { padding-block: 18px; font-size: 13px; }
-    dl div, dt { gap: 5px; }
-    dt svg { width: 16px; }
-    dd { gap: 2px; }
-    kbd { min-width: 18px; height: 21px; font-size: 12px; }
     .workflow { grid-template-columns: 1fr; gap: 18px; padding-block: 36px; }
     footer a:first-child { width: 100%; }
   }
   @media (max-width: 495px) {
-    dl div { flex-direction: column; }
     nav a[href^="https"] { display: none; }
-    kbd { min-width: 21px; }
   }
   @media (max-width: 350px) { nav { gap: 10px; font-size: 12px; } }
 </style>

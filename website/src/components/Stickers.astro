@@ -1,0 +1,179 @@
+---
+const stickers = [
+  { name: "Daisy", angle: -14, x: 12, y: 58 },
+  { name: "Heart", angle: 12, x: 85, y: 43 },
+  { name: "Ghost", angle: -8, x: 68, y: 73 },
+  { name: "Bolt", angle: 10, x: 33, y: 22 },
+];
+---
+<div class="stickers" role="group" aria-label="Photo stickers" aria-describedby="sticker-tip">
+  <span id="sticker-tip">Tap to stick or return. Drag or use arrow keys to move.</span>
+  {stickers.map(({name, angle, x, y}, i) => (
+    <button type="button" class="sticker" aria-label={name + " sticker"} aria-pressed="false"
+      style={`--slot:${i - 1.5}; --tilt:${angle}deg; --x:${x}%; --y:${y}%`}>
+      <svg viewBox="0 0 64 64" aria-hidden="true" fill="#171820" stroke-linecap="round" stroke-linejoin="round">
+        {name === "Daisy" && <>
+          <path fill="#ffda38" stroke="white" stroke-width="4" d="M22 13C23-1 42-1 42 13C53 4 65 21 51 27C66 29 62 49 48 44C55 59 34 66 32 51C29 66 8 59 16 44C1 49-2 29 13 27C0 20 11 4 22 13Z"/>
+          <ellipse cx="26" cy="27" rx="2.5" ry="5"/><ellipse cx="38" cy="27" rx="2.5" ry="5"/>
+          <path d="M21 36Q32 50 43 36" stroke="#171820" stroke-width="3.5" fill="none"/>
+        </>}
+        {name === "Heart" && <>
+          <path fill="#ff4974" stroke="white" stroke-width="4" d="M32 58C26 53 4 39 4 22C4 5 23 0 32 15C41 0 60 5 60 22C60 39 38 53 32 58Z"/>
+          <path d="M12 24Q12 15 20 15" fill="none" stroke="#ffb5ce" stroke-width="4"/>
+          <path d="M42 20q0 7 6 7q-6 0-6 8q0-8-6-8q6 0 6-7" fill="white"/>
+        </>}
+        {name === "Ghost" && <>
+          <path d="M7 52V30C7-4 57-4 57 30V52C57 65 45 49 41 51S34 62 29 57S23 48 17 53S7 59 7 52Z" fill="#4262ff" stroke="white" stroke-width="4"/>
+          {[23,41].map(x => <g><ellipse cx={x} cy="28" rx="8" ry="11" fill="white"/><circle class="eye" cx={x} cy="28" r="4"/></g>)}
+        </>}
+        {name === "Bolt" && <>
+          <path d="M30 4H53L38 24H56L17 61L26 36H8Z" stroke="white" stroke-width="4.5" fill="#a2ee46"/>
+          <path d="M32 11L20 29" stroke="#efffc9" stroke-width="4"/>
+        </>}
+      </svg>
+    </button>
+  ))}
+  <span class="sparkles" aria-hidden="true">
+    {[[8,28],[17,76],[25,44],[44,14],[46,68],[58,39],[73,22],[82,61],[91,82],[96,26]].map(([x,y]) =>
+      <i style={`left:${x}%;top:${y}%`}></i>
+    )}
+  </span>
+</div>
+
+<script>
+  const sheet = document.querySelector<HTMLElement>(".stickers")!;
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  const buttons = sheet.querySelectorAll<HTMLButtonElement>(".sticker");
+  function celebrate() {
+    if (reduced.matches || sheet.querySelector('[aria-pressed="false"]')) return;
+    sheet.querySelectorAll(".sparkles i").forEach((spark, i) => {
+      spark.animate([
+        { opacity: 0, transform: "translateY(10px) rotate(-35deg) scale(.5)" },
+        { opacity: 1, transform: "translateY(0) rotate(0) scale(1)", offset: .36 },
+        { opacity: 0, transform: "translateY(-16px) rotate(30deg) scale(.45)" }
+      ], { duration: 450, delay: (i * 43) % 220, easing: "ease-out" });
+    });
+  }
+
+  for (const sticker of buttons) {
+    let drag: { id: number, x: number, y: number, offsetX: number, offsetY: number } | undefined;
+    let moved = false;
+    let fromTray = false;
+    const stuck = () => sticker.getAttribute("aria-pressed") === "true";
+    const toggle = (on: boolean, animate: boolean) => {
+      const before = sticker.getBoundingClientRect();
+      sticker.setAttribute("aria-pressed", String(on));
+      if (!animate || reduced.matches) return;
+      const after = sticker.getBoundingClientRect();
+      sticker.animate([
+        { transform: `translate(${before.x-after.x}px,${before.y-after.y}px) scale(.96)` },
+        { transform: "translate(0,0) scale(1.09)", offset: .78 },
+        { transform: "none" }
+      ], { duration: 280, easing: "cubic-bezier(.22,.85,.35,1)" });
+    };
+
+    function move(x: number, y: number) {
+      const width = sheet.clientWidth, height = sheet.clientHeight;
+      const edge = sticker.offsetWidth / 2;
+      sticker.style.setProperty("--x", Math.max(edge, Math.min(width-edge, x)) / width * 100 + "%");
+      sticker.style.setProperty("--y", Math.max(edge, Math.min(height-edge, y)) / height * 100 + "%");
+    }
+
+    sticker.addEventListener("pointerdown", event => {
+      if (!event.isPrimary || event.button !== 0) return;
+      moved = false;
+      fromTray = !stuck();
+      const rect = sticker.getBoundingClientRect();
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY,
+        offsetX: rect.left + rect.width / 2 - event.clientX, offsetY: rect.top + rect.height / 2 - event.clientY };
+      sticker.setPointerCapture(event.pointerId);
+    });
+    sticker.addEventListener("pointermove", event => {
+      if (event.pointerId !== drag?.id) return;
+      if (!moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5) return;
+      if (!moved) {
+        moved = true;
+        sticker.getAnimations().forEach(animation => animation.cancel());
+        toggle(true, false);
+      }
+      const rect = sheet.getBoundingClientRect();
+      move(event.clientX + drag.offsetX - rect.x, event.clientY + drag.offsetY - rect.y);
+    });
+    sticker.addEventListener("pointerup", () => {
+      if (fromTray && moved) celebrate();
+    });
+    sticker.addEventListener("lostpointercapture", () => { drag = undefined; });
+    sticker.addEventListener("click", event => {
+      if (event.detail && moved) return;
+      toggle(!stuck(), event.detail > 0);
+      if (event.detail && stuck()) celebrate();
+    });
+    sticker.addEventListener("keydown", event => {
+      if (event.key === "Escape") toggle(false, false);
+      if (!event.key.startsWith("Arrow")) return;
+      event.preventDefault();
+      toggle(true, false);
+      const step = event.shiftKey ? 24 : 8;
+      move(sticker.offsetLeft + step * (Number(event.key === "ArrowRight") - Number(event.key === "ArrowLeft")),
+        sticker.offsetTop + step * (Number(event.key === "ArrowDown") - Number(event.key === "ArrowUp")));
+    });
+  }
+
+  const ghost = sheet.querySelector<HTMLElement>(".eye")!.closest("button")!;
+  const photo = sheet.parentElement!;
+  photo.addEventListener("pointermove", event => {
+    if (reduced.matches || event.pointerType !== "mouse") return;
+    const rect = ghost.getBoundingClientRect();
+    const x = event.clientX - rect.x - rect.width / 2, y = event.clientY - rect.y - rect.height / 2;
+    const distance = Math.max(32, Math.hypot(x, y));
+    ghost.style.setProperty("--gaze", `${3*x/distance}px ${3*y/distance}px`);
+  });
+  photo.addEventListener("pointerleave", () => ghost.style.removeProperty("--gaze"));
+</script>
+
+<style>
+  .stickers { position: absolute; inset: 0; pointer-events: none; }
+  #sticker-tip { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .sparkles i {
+    position: absolute;
+    width: clamp(14px, 5%, 26px);
+    aspect-ratio: 1;
+    background: white;
+    opacity: 0;
+    clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%);
+  }
+  .sparkles i:nth-child(odd) { background: #ffe365; scale: .75; }
+  .sticker {
+    position: absolute;
+    top: 98%;
+    left: calc(50% + var(--slot) * clamp(49px, 13%, 67px));
+    translate: -50% -50%;
+    width: clamp(48px, 13%, 68px);
+    aspect-ratio: 1;
+    cursor: grab;
+    pointer-events: auto;
+    touch-action: none;
+    user-select: none;
+    padding: 0;
+    background: none;
+    border: 0;
+    border-radius: 50%;
+  }
+  .sticker[aria-pressed="true"] { left: var(--x); top: var(--y); }
+  .sticker svg {
+    display: block;
+    rotate: var(--tilt);
+    filter: drop-shadow(0 1px 1px #0f172a30) drop-shadow(0 4px 5px #0f172a24);
+    pointer-events: none;
+  }
+  .sticker:active { cursor: grabbing; z-index: 2; }
+  .sticker:focus-visible { z-index: 2; }
+  @media (prefers-reduced-motion: no-preference) {
+    .eye { translate: var(--gaze, 0 0); transition: translate 85ms var(--ease); }
+    .sticker svg { transition: scale 180ms var(--ease), rotate 180ms var(--ease), translate 180ms var(--ease); }
+    @media (hover: hover) and (pointer: fine) {
+      .sticker:hover svg { rotate: 0deg; scale: 1.15; translate: 0 -7px; }
+    }
+    .sticker:active:not(:focus-visible) svg { scale: 1.08; rotate: calc(var(--tilt) * 1.5); translate: 0 -3px; }
+  }
+</style>

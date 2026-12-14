@@ -1,17 +1,68 @@
 <button type="button" class="lift" aria-label="Lift the balloons out of the photo" aria-pressed="true">
   <span class="space"></span>
-  <span class="cutout">
-    <svg viewBox="0 0 32 36" aria-hidden="true">
-      <path d="M3 3L29 20L17 23L11 33Z" fill="#2453ff" stroke="white" stroke-width="2.8" stroke-linejoin="round"/>
-    </svg>
+  <span class="carrier">
+    <span class="cutout">
+      <svg viewBox="0 0 32 36" aria-hidden="true">
+        <path d="M3 3L29 20L17 23L11 33Z" fill="var(--blue-solid)" stroke="white" stroke-width="2.8" stroke-linejoin="round"/>
+        <path class="rays" d="M1 0l-8 -7M-2 6l-12 1M9 -2l2 -11" stroke="white" fill="none" stroke-width="2.5" stroke-linecap="round"/>
+      </svg>
+    </span>
   </span>
 </button>
 
 <script>
   const lift = document.querySelector<HTMLButtonElement>(".lift")!;
+  const carrier = lift.querySelector<HTMLElement>(".carrier")!;
+  const cutout = lift.querySelector<HTMLElement>(".cutout")!;
+  const space = lift.querySelector<HTMLElement>(".space")!;
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  let pull: { id: number, x: number, y: number, rect: DOMRect, bounds: DOMRect } | undefined;
+  let moved = false;
+
+  function place(raised: boolean, pointer: boolean) {
+    lift.classList.toggle("pointer", pointer);
+    lift.setAttribute("aria-pressed", String(raised));
+    if (pointer && !reduced.matches) {
+      lift.querySelector(".rays")!.animate([
+        { opacity: 0, scale: .65 }, { opacity: 1, scale: 1, offset: .36 }, { opacity: 0, scale: 1.4 }
+      ], { duration: 280, easing: "ease-out" });
+    }
+  }
+
+  cutout.addEventListener("pointerdown", event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    moved = false;
+    pull = { id: event.pointerId, x: event.clientX, y: event.clientY,
+      rect: cutout.getBoundingClientRect(), bounds: lift.getBoundingClientRect() };
+    cutout.setPointerCapture(event.pointerId);
+  });
+  cutout.addEventListener("pointermove", event => {
+    if (event.pointerId !== pull?.id) return;
+    const dx = event.clientX - pull.x, dy = event.clientY - pull.y;
+    if (!moved && Math.hypot(dx, dy) < 5) return;
+    moved = true;
+    const { bounds, rect } = pull;
+    const x = Math.max(bounds.left - rect.left, Math.min(dx, bounds.right - rect.right - bounds.width * .07));
+    const y = Math.max(bounds.top - rect.top - bounds.width * .1, Math.min(dy, bounds.bottom - rect.bottom));
+    lift.classList.add("pulling");
+    carrier.style.transform = `translate(${x}px,${y}px)`;
+  });
+  cutout.addEventListener("lostpointercapture", () => {
+    pull = undefined;
+    lift.classList.remove("pulling");
+    carrier.style.removeProperty("transform");
+  });
+  cutout.addEventListener("pointerup", () => {
+    if (!moved) return;
+    const target = space.getBoundingClientRect(), card = cutout.getBoundingClientRect();
+    const distance = Math.hypot(card.x + card.width / 2 - target.x - target.width / 2,
+      card.y + card.height / 2 - target.y - target.height / 2);
+    place(distance > target.width * .25, true);
+  });
+  lift.addEventListener("pointerdown", () => { moved = false; });
   lift.addEventListener("click", event => {
-    lift.classList.toggle("pointer", event.detail > 0);
-    lift.setAttribute("aria-pressed", String(lift.getAttribute("aria-pressed") !== "true"));
+    if (event.detail && moved) return;
+    place(lift.getAttribute("aria-pressed") !== "true", event.detail > 0);
   });
 </script>
 
@@ -42,6 +93,10 @@
     height: var(--height);
     border-radius: 5cqw;
   }
+  .carrier { position: absolute; inset: 0; pointer-events: none; }
+  .cutout { cursor: grab; pointer-events: auto; touch-action: pan-y pinch-zoom; user-select: none; }
+  .pulling .cutout { cursor: grabbing; }
+  .rays { opacity: 0; transform-origin: 3px 3px; }
   .space, .cutout {
     position: absolute;
     top: var(--top);
@@ -75,6 +130,8 @@
   svg {
     position: absolute;
     width: 9cqw;
+    overflow: visible;
+    pointer-events: none;
     bottom: -6cqw;
     right: -5.8cqw;
     z-index: 1;
@@ -86,7 +143,24 @@
     [aria-pressed="true"] .cutout { transform: translate(14cqw, -10cqw) rotate(-8deg); }
   }
   @media (prefers-reduced-motion: no-preference) {
-    .pointer .cutout { transition: transform 280ms var(--ease); }
+    .lift:not(.pulling) .carrier { transition: transform 280ms cubic-bezier(.22, 1.38, .36, 1); }
+    .cutout { transition: scale 145ms var(--ease); }
+    .lift:not(.pulling):active:not(:focus-visible) .cutout { scale: .965; }
+    @media (hover: hover) and (pointer: fine) {
+      .lift:hover:not(:active) .cutout { scale: 1.035; }
+    }
+    @supports (animation-timeline: scroll()) {
+      [aria-pressed="true"] .cutout {
+        animation: settle linear both;
+        animation-timeline: scroll(root block);
+        animation-range: 0 56svh;
+      }
+      @keyframes settle {
+        from { translate: 0 0; rotate: 0deg; }
+        to { translate: -11cqw 10cqw; rotate: 6deg; }
+      }
+    }
+    .pointer .cutout { transition: transform 280ms var(--ease), scale 145ms var(--ease); }
     .pointer .cutout::after { transition: opacity 160ms ease; }
   }
 </style>

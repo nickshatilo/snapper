@@ -40,12 +40,57 @@ const features = [
         </span>
         <span class="description" id={`about-${id}`}>{description}</span>
       </label>
-      <a href={`/app/${id}.webp`} aria-label={`View ${title} screenshot at full size. ${alt}`}>
+      <a aria-haspopup="dialog" href={`/app/${id}.webp`} aria-label={`View ${title} screenshot at full size. ${alt}`}>
         <img src={`/app/${id}.webp`} alt={alt} loading="lazy" decoding="async" />
+        <span class="zoom" aria-hidden="true">↗</span>
       </a>
     </div>
   ))}
 </fieldset>
+
+<dialog aria-label="Screenshot viewer">
+  <div class="viewer-actions">
+    <button type="button" aria-label="Zoom in" class="magnify">+</button>
+    <button type="button" aria-label="Close screenshot" class="close" autofocus>×</button>
+  </div>
+  <div class="enlarged"></div>
+</dialog>
+
+<script>
+  const viewer = document.querySelector<HTMLDialogElement>("#tools dialog")!;
+  const enlarged = viewer.querySelector<HTMLElement>(".enlarged")!;
+  const magnify = viewer.querySelector<HTMLButtonElement>(".magnify")!;
+  function setZoom(zoom: boolean, x = .5, y = .5) {
+    enlarged.classList.toggle("zoomed", zoom);
+    magnify.textContent = zoom ? "−" : "+";
+    magnify.setAttribute("aria-label", zoom ? "Zoom out" : "Zoom in");
+    enlarged.scrollLeft = enlarged.scrollWidth * x - enlarged.clientWidth / 2;
+    enlarged.scrollTop = enlarged.scrollHeight * y - enlarged.clientHeight / 2;
+  }
+  magnify.addEventListener("click", () => setZoom(!enlarged.classList.contains("zoomed")));
+  enlarged.addEventListener("click", event => {
+    const rect = enlarged.getBoundingClientRect();
+    setZoom(!enlarged.classList.contains("zoomed"), (event.clientX - rect.x) / rect.width, (event.clientY - rect.y) / rect.height);
+  });
+  document.querySelectorAll<HTMLAnchorElement>("#tools .feature a").forEach(link => {
+    link.addEventListener("click", event => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      const image = link.querySelector("img")!.cloneNode() as HTMLImageElement;
+      image.loading = "eager";
+      enlarged.replaceChildren(image);
+      viewer.showModal();
+      setZoom(false);
+      if (event.detail && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        viewer.animate([{ opacity: 0, transform: "scale(.965)" }, { opacity: 1, transform: "none" }],
+          { duration: 200, easing: "cubic-bezier(.23, 1, .32, 1)" });
+      }
+    });
+  });
+  viewer.addEventListener("click", event => {
+    if (event.target === viewer || (event.target as Element).closest(".close")) viewer.close();
+  });
+</script>
 
 <style>
   fieldset {
@@ -71,11 +116,13 @@ const features = [
     cursor: pointer;
   }
   input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+  .title svg { pointer-events: none; }
   .title:has(:focus-visible) { outline: 3px solid var(--blue); outline-offset: 3px; }
   .description { display: block; color: var(--muted); text-wrap: pretty; padding-bottom: 16px; }
   label:has(:checked) .title { color: var(--blue); }
   label:has(:checked) { border-color: var(--blue); }
   a {
+    position: relative;
     display: none;
     grid-area: 1 / 2 / -1;
     align-self: center;
@@ -91,8 +138,47 @@ const features = [
     object-fit: contain;
     filter: drop-shadow(0 2px 3px #11162112) drop-shadow(0 14px 22px #1116211a);
   }
+  .zoom, dialog button {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    background: var(--paper);
+    color: var(--ink);
+    box-shadow: 0 2px 12px #11162124;
+    font: 22px/1 system-ui;
+  }
+  .zoom { position: absolute; right: 12px; top: 12px; }
+  dialog { margin: auto; padding: 0; border: 0; background: none; max-width: 96vw; max-height: 96dvh; }
+  dialog::backdrop { background: #070b16bd; }
+  :global(html:has(dialog[open])) { overflow: hidden; }
+  .viewer-actions { display: flex; gap: 8px; justify-content: flex-end; padding: 5px 5px 10px; }
+  dialog button { cursor: pointer; border: 0; font-size: 28px; }
+  .enlarged {
+    width: min(94vw, calc((94dvh - 60px) * 1.3), 1440px);
+    aspect-ratio: 4 / 3;
+    overflow: auto;
+    border-radius: 12px;
+    cursor: zoom-in;
+  }
+  .enlarged img { display: block; filter: none; }
+  .enlarged.zoomed { cursor: zoom-out; }
+  .enlarged.zoomed img { width: 200%; height: auto; }
   @media (hover: hover) and (pointer: fine) {
+    .zoom { opacity: 0; }
+    a:hover .zoom, a:focus-visible .zoom { opacity: 1; }
     label:hover .title { color: var(--blue); }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .title svg, .zoom, a img, dialog button { transition: transform 155ms var(--ease), opacity 150ms ease; }
+    label:active:not(:has(:focus-visible)) svg, dialog button:active:not(:focus-visible) { transform: scale(.93); }
+    a:active:not(:focus-visible) img { transform: scale(.985); }
+    @media (hover: hover) and (pointer: fine) {
+      label:hover:not(:active) svg { transform: translateY(-2px); }
+      a:not(:hover, :focus-visible) .zoom { transform: translate(-4px, 4px) scale(.94); }
+      a:hover:not(:active) img { transform: translateY(-3px); }
+    }
   }
   @media (max-width: 900px) {
     fieldset { grid-template: auto auto auto / repeat(4, 1fr); gap: 8px; }
