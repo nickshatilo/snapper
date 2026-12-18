@@ -43,71 +43,44 @@ final class ArrowAnnotation: Annotation {
 
     func render(in context: CGContext) {
         context.saveGState()
-        context.setStrokeColor(color.cgColor)
-        context.setLineWidth(strokeWidth)
-        context.setLineCap(.round)
-        context.setLineJoin(.round)
+        context.setFillColor(color.cgColor)
 
         let dx = end.x - start.x
         let dy = end.y - start.y
         let length = max(hypot(dx, dy), 0.001)
         let direction = CGPoint(x: dx / length, y: dy / length)
-        let angle = atan2(direction.y, direction.x)
-        let arrowLength = headLength
-        let arrowAngle: CGFloat = .pi / 6
-
-        let leftHead = CGPoint(
-            x: end.x - arrowLength * cos(angle - arrowAngle),
-            y: end.y - arrowLength * sin(angle - arrowAngle)
-        )
-        let rightHead = CGPoint(
-            x: end.x - arrowLength * cos(angle + arrowAngle),
-            y: end.y - arrowLength * sin(angle + arrowAngle)
-        )
+        let depth = min(headLength, length * 0.7)
 
         switch style {
-        case .straight:
+        case .straight, .curved, .outlined:
+            // Stop the round cap inside the head so only the triangle reaches the tip.
+            context.setStrokeColor(color.cgColor)
+            context.setLineWidth(min(strokeWidth, depth / 4))
+            context.setLineCap(.round)
             context.move(to: start)
-            context.addLine(to: end)
+            let base: CGPoint
+            if style == .curved {
+                // Split the quadratic at the head's base to preserve the original arc.
+                let t = 1 - depth / length
+                let control = curveControlPoint
+                func interpolate(_ a: CGPoint, _ b: CGPoint) -> CGPoint {
+                    CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
+                }
+                let shaftControl = interpolate(start, control)
+                base = interpolate(shaftControl, interpolate(control, end))
+                context.addQuadCurve(to: base, control: shaftControl)
+            } else {
+                base = CGPoint(x: end.x - direction.x * depth, y: end.y - direction.y * depth)
+                context.addLine(to: base)
+            }
             context.strokePath()
-
-            context.setFillColor(color.cgColor)
-            context.move(to: end)
-            context.addLine(to: leftHead)
-            context.addLine(to: rightHead)
-            context.closePath()
-            context.fillPath()
-
-        case .curved:
-            let control = curveControlPoint
-
-            context.move(to: start)
-            context.addQuadCurve(to: end, control: control)
-            context.strokePath()
-
-            let tangent = CGPoint(x: end.x - control.x, y: end.y - control.y)
-            let tangentAngle = atan2(tangent.y, tangent.x)
-            let curveLeftHead = CGPoint(
-                x: end.x - arrowLength * cos(tangentAngle - arrowAngle),
-                y: end.y - arrowLength * sin(tangentAngle - arrowAngle)
-            )
-            let curveRightHead = CGPoint(
-                x: end.x - arrowLength * cos(tangentAngle + arrowAngle),
-                y: end.y - arrowLength * sin(tangentAngle + arrowAngle)
-            )
-
-            context.setFillColor(color.cgColor)
-            context.move(to: end)
-            context.addLine(to: curveLeftHead)
-            context.addLine(to: curveRightHead)
-            context.closePath()
-            context.fillPath()
+            drawHead(from: base, in: context)
 
         case .tapered:
             let normal = CGPoint(x: -direction.y, y: direction.x)
-            let baseWidth = max(strokeWidth * 2.2, 6)
-            let neckWidth = max(strokeWidth * 0.55, 1.4)
-            let neckOffset = arrowLength * 0.72
+            let baseWidth = min(max(strokeWidth * 2.2, 6), length * 0.55)
+            let neckWidth = min(max(strokeWidth * 0.55, 1.4), baseWidth / 4)
+            let neckOffset = depth * 0.72
             let neck = CGPoint(
                 x: end.x - direction.x * neckOffset,
                 y: end.y - direction.y * neckOffset
@@ -118,7 +91,6 @@ final class ArrowAnnotation: Annotation {
             let p3 = CGPoint(x: neck.x - normal.x * neckWidth / 2, y: neck.y - normal.y * neckWidth / 2)
             let p4 = CGPoint(x: neck.x + normal.x * neckWidth / 2, y: neck.y + normal.y * neckWidth / 2)
 
-            context.setFillColor(color.cgColor)
             context.move(to: p1)
             context.addLine(to: p2)
             context.addLine(to: p3)
@@ -126,22 +98,33 @@ final class ArrowAnnotation: Annotation {
             context.addLine(to: p4)
             context.closePath()
             context.fillPath()
-
-        case .outlined:
-            context.move(to: start)
-            context.addLine(to: end)
-            context.strokePath()
-
-            context.move(to: end)
-            context.addLine(to: leftHead)
-            context.addLine(to: rightHead)
-            context.strokePath()
         }
 
         if let stepNumber {
             CounterAnnotation(position: start, value: stepNumber, style: .numbers, color: color).render(in: context)
         }
         context.restoreGState()
+    }
+
+    private func drawHead(from base: CGPoint, in context: CGContext) {
+        let dx = base.x - end.x
+        let dy = base.y - end.y
+        // Coordinates are fractions of the head's depth along and across its axis.
+        func point(_ along: CGFloat, _ across: CGFloat) -> CGPoint {
+            CGPoint(x: end.x + dx * along - dy * across, y: end.y + dy * along + dx * across)
+        }
+
+        context.move(to: end)
+        context.addLine(to: point(1, 0.42))
+        context.addLine(to: point(1, -0.42))
+        context.closePath()
+        if style == .outlined {
+            context.move(to: point(0.36, 0))
+            context.addLine(to: point(0.86, 0.21))
+            context.addLine(to: point(0.86, -0.21))
+            context.closePath()
+        }
+        context.fillPath(using: .evenOdd)
     }
 
     private var headLength: CGFloat { max(strokeWidth * 4, 15) }
@@ -151,7 +134,7 @@ final class ArrowAnnotation: Annotation {
         let dy = end.y - start.y
         let length = max(hypot(dx, dy), 0.001)
         let normal = CGPoint(x: -dy / length, y: dx / length)
-        let curvature = min(max(length * 0.22, 10), 72)
+        let curvature = min(max(length * 0.22, 10), length * 0.4, 72)
         return CGPoint(
             x: (start.x + end.x) / 2 + normal.x * curvature,
             y: (start.y + end.y) / 2 + normal.y * curvature

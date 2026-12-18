@@ -177,6 +177,37 @@ final class EditorFixTests: XCTestCase {
         }
     }
 
+    // MARK: - Arrowheads
+
+    func testArrowTipsEndAtTheDragEndpoint() {
+        for style in ArrowStyle.allCases {
+            for length in [120, 12] {
+                let bitmap = Bitmap(width: 160, height: 100)
+                let arrow = ArrowAnnotation(start: CGPoint(x: 140 - length, y: 50),
+                                            end: CGPoint(x: 140, y: 50),
+                                            color: .red, strokeWidth: 8, style: style)
+                arrow.render(in: bitmap.context)
+
+                func columnAlpha(_ x: Int) -> Int {
+                    (0..<bitmap.height).reduce(0) { $0 + Int(bitmap.pixel(x: x, y: $1).a) }
+                }
+                XCTAssertGreaterThan(columnAlpha(138), 0, "\(style) should reach the tip")
+                XCTAssertLessThan(columnAlpha(138), columnAlpha(134), "\(style) should narrow to a point")
+                XCTAssertEqual(columnAlpha(140), 0, "\(style) should stop at the endpoint")
+            }
+        }
+    }
+
+    func testOutlinedArrowHasAHollowHead() {
+        let bitmap = Bitmap(width: 160, height: 100)
+        let arrow = ArrowAnnotation(start: CGPoint(x: 20, y: 50), end: CGPoint(x: 140, y: 50),
+                                    color: .red, strokeWidth: 8, style: .outlined)
+        arrow.render(in: bitmap.context)
+        XCTAssertEqual(bitmap.pixel(x: 120, y: 50).a, 0)
+        XCTAssertGreaterThan(bitmap.pixel(x: 120, y: 56).a, 0)
+        XCTAssertGreaterThan(bitmap.pixel(x: 120, y: 43).a, 0)
+    }
+
     // MARK: - Stroke-distance hit tests
 
     func testLineLikeShapesHitTestByStrokeDistance() {
