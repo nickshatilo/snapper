@@ -367,4 +367,90 @@ extension ScrollCaptureTests {
         let next = await store.waitForNextFrame(after: 0, timeout: 1)
         XCTAssertNil(next)
     }
+
+    // MARK: - Interruptible frame wait
+
+    // The hour-long timeouts below stand for "never": these waits can only end
+    // through the event under test.
+
+    func testInterruptionEndsFrameWaitBeforeTimeout() async {
+        let store = ScrollFrameStore()
+        let checks = CheckCounter()
+        let frame = await store.waitForNextFrame(after: 0, timeout: 3600, slice: 0.01) {
+            checks.increment() == 4
+        }
+        XCTAssertNil(frame)
+        XCTAssertEqual(checks.count, 4)
+    }
+
+    func testInterruptedFrameWaitDoesNotStartWaiting() async {
+        let store = ScrollFrameStore()
+        let checks = CheckCounter()
+        let frame = await store.waitForNextFrame(after: 0, timeout: 3600, slice: 3600) {
+            checks.increment()
+            return true
+        }
+        XCTAssertNil(frame)
+        XCTAssertEqual(checks.count, 1)
+    }
+
+    func testInterruptibleFrameWaitReturnsStoredFrameImmediately() async {
+        let store = ScrollFrameStore()
+        await store.store(ScrollCapturedFrame(sequence: 1, image: makeSolidImage(width: 8, height: 8, gray: 0)))
+        let frame = await store.waitForNextFrame(after: 0, timeout: 3600, slice: 3600) { false }
+        XCTAssertEqual(frame?.sequence, 1)
+    }
+
+    func testInterruptibleFrameWaitReturnsFrameFromLaterSlice() async {
+        let store = ScrollFrameStore()
+        let image = makeSolidImage(width: 8, height: 8, gray: 0)
+        await store.store(ScrollCapturedFrame(sequence: 1, image: image))
+        let checks = CheckCounter()
+        let frame = await store.waitForNextFrame(after: 1, timeout: 3600, slice: 0.01) {
+            if checks.increment() == 3 {
+                Task { await store.store(ScrollCapturedFrame(sequence: 2, image: image)) }
+            }
+            return false
+        }
+        XCTAssertEqual(frame?.sequence, 2)
+        XCTAssertGreaterThanOrEqual(checks.count, 3)
+    }
+
+    func testInterruptibleFrameWaitKeepsTotalTimeout() async {
+        let store = ScrollFrameStore()
+        let clock = SuspendingClock()
+        let start = clock.now
+        let frame = await store.waitForNextFrame(after: 0, timeout: 0.1, slice: 0.01) { false }
+        XCTAssertNil(frame)
+        XCTAssertGreaterThanOrEqual(clock.now - start, .seconds(0.1), "slices must not shorten the total wait")
+    }
+
+    func testFinishedStreamEndsInterruptibleFrameWait() async {
+        let store = ScrollFrameStore()
+        let checks = CheckCounter()
+        let frame = await store.waitForNextFrame(after: 0, timeout: 3600, slice: 0.01) {
+            if checks.increment() == 2 {
+                Task { await store.finish() }
+            }
+            return false
+        }
+        XCTAssertNil(frame)
+    }
+}
+
+private final class CheckCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+
+    var count: Int {
+        lock.withLock { value }
+    }
+
+    @discardableResult
+    func increment() -> Int {
+        lock.withLock {
+            value += 1
+            return value
+        }
+    }
 }
