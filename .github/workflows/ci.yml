@@ -22,6 +22,24 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
+      # CI only. release.yml runs Sparkle's generate_appcast from this directory
+      # with the update-signing key, so it must always download a fresh copy.
+      - name: Compute Sparkle cache key
+        id: sparkle
+        run: |
+          VERSION="$(sed -n '/^  Sparkle:/,/exactVersion:/s/^[[:space:]]*exactVersion: "\(.*\)"/\1/p' project.yml)"
+          if [ -z "$VERSION" ]; then
+            echo "Failed to determine the Sparkle exactVersion from project.yml" >&2
+            exit 1
+          fi
+          echo "key=spm-$RUNNER_OS-$ImageOS-$RUNNER_ARCH-sparkle-$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Sparkle package
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/spm
+          key: ${{ steps.sparkle.outputs.key }}
+
       - name: Resolve package dependencies
         run: |
           xcodebuild -resolvePackageDependencies \
