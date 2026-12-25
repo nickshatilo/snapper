@@ -3,8 +3,25 @@ name: CI
 on:
   push:
     branches: [main]
+    # A change that also touches anything else still runs CI; revisit these paths if build-and-test becomes a required check.
+    paths-ignore:
+      - 'website/**'
+      - 'docs/**'
+      - 'README.md'
+      - 'LICENSE'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - '.github/workflows/website.yml'
   pull_request:
     branches: [main]
+    paths-ignore:
+      - 'website/**'
+      - 'docs/**'
+      - 'README.md'
+      - 'LICENSE'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - '.github/workflows/website.yml'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
