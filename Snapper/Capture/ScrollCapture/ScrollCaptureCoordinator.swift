@@ -315,7 +315,7 @@ final class ScrollCaptureCoordinator {
         recorder: ScrollCaptureRecorder,
         estimator: ScrollMotionEstimator,
         lastAcceptedFrame: ScrollCapturedFrame,
-        isInterrupted: () -> Bool
+        isInterrupted: @Sendable () -> Bool
     ) async -> StepMeasurement {
         var lastExaminedSequence = lastAcceptedFrame.sequence
         var verdict = StepMeasurement.stationary
@@ -327,7 +327,13 @@ final class ScrollCaptureCoordinator {
             }
 
             // No new frame within the timeout: nothing on screen changed.
-            guard let frame = await recorder.nextFrame(after: lastExaminedSequence, timeout: 1.0) else {
+            // Stop and Escape also end the wait early; the final return
+            // reports those as interrupted, not as a still page.
+            guard let frame = await recorder.nextFrame(
+                after: lastExaminedSequence,
+                timeout: 1.0,
+                isInterrupted: isInterrupted
+            ) else {
                 break
             }
             lastExaminedSequence = frame.sequence

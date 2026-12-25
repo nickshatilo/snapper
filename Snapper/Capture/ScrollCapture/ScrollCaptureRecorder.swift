@@ -60,6 +60,14 @@ final class ScrollCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         await frameStore.waitForNextFrame(after: sequence, timeout: timeout)
     }
 
+    func nextFrame(
+        after sequence: Int,
+        timeout: TimeInterval,
+        isInterrupted: @Sendable () -> Bool
+    ) async -> ScrollCapturedFrame? {
+        await frameStore.waitForNextFrame(after: sequence, timeout: timeout, isInterrupted: isInterrupted)
+    }
+
     var hasStopped: Bool {
         get async { await frameStore.isFinished }
     }
@@ -138,6 +146,31 @@ actor ScrollFrameStore {
                 self.expireWaiter(id: waiterID)
             }
         }
+    }
+
+    /// Same wait, but gives up within about one slice of `isInterrupted`
+    /// turning true. `timeout` still bounds the whole wait. No frame is lost
+    /// between slices: each one starts by checking the latest stored frame.
+    func waitForNextFrame(
+        after sequence: Int,
+        timeout: TimeInterval,
+        slice: TimeInterval = 0.1,
+        isInterrupted: @Sendable () -> Bool
+    ) async -> ScrollCapturedFrame? {
+        // Measured against a deadline so late wakeups don't add up. Like the
+        // sleep in each slice, this clock stops while the Mac is asleep.
+        let clock = SuspendingClock()
+        let deadline = clock.now.advanced(by: .seconds(timeout))
+        var remaining = timeout
+
+        while !isInterrupted() {
+            if let frame = await waitForNextFrame(after: sequence, timeout: min(slice, remaining)) {
+                return frame
+            }
+            remaining = clock.now.duration(to: deadline) / .seconds(1)
+            guard !isFinished, remaining > 0 else { return nil }
+        }
+        return nil
     }
 
     private func expireWaiter(id: Int) {
