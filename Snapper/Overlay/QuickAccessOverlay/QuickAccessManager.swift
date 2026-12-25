@@ -1,10 +1,15 @@
 import AppKit
 import QuartzCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 @Observable
 final class QuickAccessManager {
     var captures: [QuickAccessCapture] = []
+    /// Unsaved captures to report while they keep the list over its limit; 0
+    /// hides the notice. Stored because working it out checks files on disk.
+    private(set) var unsavedNoticeCount = 0
+    private(set) var isSavingAll = false
     var screen: NSScreen? { panel?.screen }
     private var panel: QuickAccessPanel?
     private let appState: AppState
@@ -16,6 +21,7 @@ final class QuickAccessManager {
     private let panelMaxHeight: CGFloat = 560
     private let panelMinHeight: CGFloat = 120
     private let maxCaptures = 20
+    static let noticeHeight: CGFloat = 64
 
     init(appState: AppState) {
         self.appState = appState
@@ -78,20 +84,39 @@ final class QuickAccessManager {
             originalFile: info.savedURL.flatMap(CaptureFileVersion.init)
         )
         captures.insert(capture, at: 0)
-        if captures.count > maxCaptures {
-            captures.removeLast(captures.count - maxCaptures)
-        }
+        trimCaptures()
         showPanel()
+    }
+
+    /// Drops the oldest captures that are safely on disk while the list is over
+    /// its limit. The newest capture and only copies always stay, so the list
+    /// can remain over the limit; the notice then asks the user what to do.
+    private func trimCaptures() {
+        // "Save All" trims once at the end, so the list doesn't shift under it.
+        if !isSavingAll {
+            for index in captures.indices.dropFirst().reversed()
+            where captures.count > maxCaptures && !captures[index].isOnlyCopy {
+                captures.remove(at: index)
+            }
+        }
+        unsavedNoticeCount = captures.count > maxCaptures ? captures.filter(\.isOnlyCopy).count : 0
     }
 
     func removeCapture(_ id: UUID) {
         captures.first { $0.id == id }?.invalidateCachedImage()
         captures.removeAll { $0.id == id }
         if captures.isEmpty {
+            unsavedNoticeCount = 0
             hidePanel()
         } else {
+            trimCaptures()
             updatePanelLayout(animated: true)
         }
+    }
+
+    func discardOldestUnsaved() {
+        guard !isSavingAll, let oldest = captures.last(where: \.isOnlyCopy) else { return }
+        removeCapture(oldest.id)
     }
 
     func openInEditor(_ capture: QuickAccessCapture) {
@@ -110,6 +135,87 @@ final class QuickAccessManager {
     func markSaved(id: UUID, url: URL, fileSize: Int) {
         guard let index = captures.firstIndex(where: { $0.id == id }) else { return }
         captures[index] = captures[index].saved(to: url, fileSize: fileSize)
+        trimCaptures()
+        updatePanelLayout(animated: true)
+    }
+
+    /// Asks where to save one capture; the format follows the chosen extension.
+    func saveToFile(_ capture: QuickAccessCapture) {
+        guard let image = capture.resolvedImage() else { return }
+        // The overlay is a non-activating panel; without activating the app
+        // the save panel can open behind the frontmost app's windows.
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png, .jpeg, .tiff]
+        panel.nameFieldStringValue = capture.defaultSaveName
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        guard let fileSize = Self.write(image, to: url, scale: capture.scale) else {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Save Failed"
+            alert.informativeText = "Couldn't save the image to \(url.path)."
+            alert.runModal()
+            return
+        }
+        recordSave(of: capture, to: url, fileSize: fileSize)
+    }
+
+    /// Saves every capture that is unsaved right now to the save folder. One
+    /// that can't be written stays in the list, still unsaved.
+    @MainActor
+    func saveAllUnsaved() async {
+        guard !isSavingAll else { return }
+        isSavingAll = true
+        let directory = appState.saveDirectory
+        var failures = 0
+        for id in captures.reversed().filter(\.isOnlyCopy).map(\.id) {
+            // It may have been removed or saved while an earlier one was written.
+            guard let capture = captures.first(where: { $0.id == id }),
+                  capture.isOnlyCopy, let image = capture.inMemoryImage else { continue }
+            let proposedURL = directory.appendingPathComponent(capture.defaultSaveName)
+            let saved = await Task.detached(priority: .userInitiated) { () -> (url: URL, fileSize: Int)? in
+                guard let url = FileManager.default.reserveUniqueURL(for: proposedURL) else { return nil }
+                guard let fileSize = Self.write(image, to: url, scale: capture.scale) else {
+                    // Don't leave the empty placeholder behind.
+                    try? FileManager.default.removeItem(at: url)
+                    return nil
+                }
+                return (url, fileSize)
+            }.value
+            if let saved {
+                recordSave(of: capture, to: saved.url, fileSize: saved.fileSize)
+            } else {
+                failures += 1
+            }
+        }
+        isSavingAll = false
+        trimCaptures()
+        updatePanelLayout(animated: true)
+        if failures > 0 {
+            // Not an alert: a modal one here would block the main queue, and
+            // with it new captures, until it is dismissed.
+            PasteboardHelper.showStatus(
+                "Couldn’t save \(failures) capture\(failures == 1 ? "" : "s")",
+                systemImage: "exclamationmark.triangle",
+                on: screen
+            )
+        }
+    }
+
+    /// Returns the size of the written file, or nil if it couldn't be written.
+    private static func write(_ image: CGImage, to url: URL, scale: CGFloat) -> Int? {
+        let format = EditorExporter.format(forPathExtension: url.pathExtension)
+        guard ImageUtils.save(image, to: url, format: format, scale: scale) else { return nil }
+        return (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+    }
+
+    private func recordSave(of capture: QuickAccessCapture, to url: URL, fileSize: Int) {
+        markSaved(id: capture.id, url: url, fileSize: fileSize)
+        NotificationCenter.default.post(
+            name: .historyRecordFileSaved,
+            object: HistoryFileUpdate(recordID: capture.recordID, url: url, fileSize: fileSize)
+        )
     }
 
     private func showPanel() {
@@ -144,7 +250,7 @@ final class QuickAccessManager {
 
         let margin: CGFloat = 16
         let screenFrame = screen.visibleFrame
-        let targetSize = NSSize(width: thumbnailWidth, height: targetPanelHeight())
+        let targetSize = NSSize(width: thumbnailWidth, height: min(targetPanelHeight(), screenFrame.height - margin * 2))
 
         let origin: NSPoint
         switch appState.overlayCorner {
@@ -182,14 +288,15 @@ final class QuickAccessManager {
         }
     }
 
-    private func targetPanelHeight() -> CGFloat {
+    func targetPanelHeight() -> CGFloat {
         let spacing: CGFloat = 8
         let padding: CGFloat = 16
         let captureHeights = captures.reduce(CGFloat.zero) { partial, capture in
             partial + estimatedThumbnailHeight(for: capture)
         }
         let contentHeight = captureHeights + max(0, CGFloat(captures.count - 1)) * spacing + padding
-        return min(panelMaxHeight, max(panelMinHeight, contentHeight))
+        let listHeight = min(panelMaxHeight, max(panelMinHeight, contentHeight))
+        return listHeight + (unsavedNoticeCount > 0 ? Self.noticeHeight : 0)
     }
 
     private func estimatedThumbnailHeight(for capture: QuickAccessCapture) -> CGFloat {
@@ -236,6 +343,23 @@ struct QuickAccessCapture: Identifiable {
     let fileSize: Int
     let scale: CGFloat
     var originalFile: CaptureFileVersion? = nil
+
+    /// Whether dropping this capture would lose its full image: it is held in
+    /// memory, and no file of it exists or that file was deleted or replaced.
+    var isOnlyCopy: Bool {
+        guard inMemoryImage != nil else { return false }
+        guard let savedURL, let originalFile else { return true }
+        return CaptureFileVersion(savedURL) != originalFile
+    }
+
+    /// Named after when the capture was taken, not when it is saved, in the
+    /// same shape as the default automatic file name.
+    var defaultSaveName: String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
+        return "Snapper \(formatter.string(from: timestamp)).png"
+    }
 
     /// Never trash a newer capture (or another document) at a reused path.
     /// The user can still inspect the file in Finder or dismiss this thumbnail.
