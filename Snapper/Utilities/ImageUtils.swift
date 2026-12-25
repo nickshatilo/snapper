@@ -56,7 +56,10 @@ enum ImageUtils {
     /// rather than `NSImage`, whose `cgImage(forProposedRect:)` is free to
     /// hand back a point-sized rendering of a high-DPI file.
     static func loadImage(at url: URL) -> (image: CGImage, scale: CGFloat)? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+        // Hold the file's bytes: decoding is lazy, and a URL source reopens the
+        // path, so a file replaced or deleted meanwhile would change the pixels.
+        guard let data = try? Data(contentsOf: url),
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             return nil
         }
