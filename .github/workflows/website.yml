@@ -40,7 +40,10 @@ jobs:
       - run: npm run build
       - name: Check the release download link
         run: grep -Fq 'href="https://github.com/nickshatilo/snapper/releases/latest/download/Snapper-latest.dmg"' dist/index.html
+      # Normally takes under a minute. A slow package mirror can stretch it far
+      # longer, which also holds up later website runs on main.
       - run: npx playwright install --with-deps --only-shell chromium webkit
+        timeout-minutes: 5
       - run: npm test
       - uses: actions/upload-artifact@v4
         with:
