@@ -293,7 +293,8 @@ struct QuickAccessCapture: Identifiable {
         Self.loadedImageCache.setObject(
             CachedImage(image: cgImage, version: version),
             forKey: cacheKey,
-            cost: cgImage.bytesPerRow * cgImage.height
+            // The image also keeps its file's bytes in memory.
+            cost: cgImage.bytesPerRow * cgImage.height + Int(version.size)
         )
         return cgImage
     }

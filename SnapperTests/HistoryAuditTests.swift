@@ -83,6 +83,46 @@ final class HistoryAuditTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
     }
 
+    func testAnnotatingRestoredPinKeepsItsPixelsAfterItsFileIsDeleted() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let directory = try makeTemporaryDirectory()
+        let id = UUID()
+        let url = directory.appendingPathComponent("\(id.uuidString).png")
+        let source = EditorFixTests.Bitmap(width: 200, height: 120)
+        source.fill(CGRect(x: 0, y: 0, width: 200, height: 120), r: 1, g: 0, b: 0)
+        XCTAssertTrue(ImageUtils.save(source.image(), to: url, format: .png))
+        // Fully transparent, so the pin is never drawn before its file goes.
+        let state: [String: Any] = [
+            "id": id.uuidString, "x": 10, "y": 10, "width": 200, "height": 120, "opacity": 0,
+        ]
+        defaults.set([state], forKey: Constants.Keys.pinnedScreenshots)
+
+        let manager = PinnedScreenshotManager(
+            appState: AppState(defaults: defaults), defaults: defaults, pinsDirectory: directory
+        )
+        try withExtendedLifetime(manager) {
+            let panel = try XCTUnwrap(
+                NSApp.windows.compactMap { $0 as? PinnedScreenshotPanel }.first { $0.imageID == id }
+            )
+            var opened: CGImage?
+            let token = NotificationCenter.default.addObserver(
+                forName: .openEditor, object: nil, queue: nil
+            ) { opened = ($0.object as? ImageWrapper)?.image }
+            defer { NotificationCenter.default.removeObserver(token) }
+            panel.perform(NSSelectorFromString("annotateImage"))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: url.path), "closing a pin deletes its file")
+
+            let drawn = EditorFixTests.Bitmap(width: 200, height: 120)
+            drawn.context.draw(try XCTUnwrap(opened), in: CGRect(x: 0, y: 0, width: 200, height: 120))
+            let pixel = drawn.pixel(x: 100, y: 60)
+            XCTAssertGreaterThan(pixel.r, 240)
+            XCTAssertLessThan(pixel.b, 15)
+            XCTAssertEqual(pixel.a, 255)
+        }
+    }
+
     func testLockedPinIgnoresKeyboardNudges() throws {
         let panel = PinnedScreenshotPanel(
             image: EditorFixTests.Bitmap(width: 8, height: 6).image(),

@@ -51,6 +51,44 @@ final class OverlayUtilityTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(ImageUtils.loadImage(at: url)).scale, 1)
     }
 
+    // MARK: - Loaded image pixels
+
+    func testLoadedImageKeepsItsPixelsWhenItsFileChanges() throws {
+        let original = solidImage(r: 1, b: 0)
+        let replacement = solidImage(r: 0, b: 1)
+        let changes: [(name: String, apply: (URL, Data) throws -> Void)] = [
+            ("atomic replace", { url, data in try data.write(to: url, options: .atomic) }),
+            ("in-place overwrite", { url, data in
+                let handle = try FileHandle(forWritingTo: url)
+                defer { try? handle.close() }
+                try handle.truncate(atOffset: 0)
+                try handle.write(contentsOf: data)
+            }),
+            ("delete", { url, _ in try FileManager.default.removeItem(at: url) }),
+        ]
+
+        for format in ImageFormat.allCases {
+            let newData = try XCTUnwrap(ImageUtils.encodedData(replacement, format: format, scale: 1))
+            for change in changes {
+                let label = "\(format.displayName), \(change.name)"
+                let url = directory.appendingPathComponent(UUID().uuidString)
+                    .appendingPathExtension(format.fileExtension)
+                XCTAssertTrue(ImageUtils.save(original, to: url, format: format), label)
+
+                // Not drawn before the change, so nothing has been decoded yet.
+                let loaded = try XCTUnwrap(ImageUtils.loadImage(at: url), label).image
+                try change.apply(url, newData)
+
+                let drawn = EditorFixTests.Bitmap(width: loaded.width, height: loaded.height)
+                drawn.context.draw(loaded, in: CGRect(x: 0, y: 0, width: loaded.width, height: loaded.height))
+                let pixel = drawn.pixel(x: 100, y: 75)
+                XCTAssertGreaterThan(pixel.r, 240, label)
+                XCTAssertLessThan(pixel.b, 15, label)
+                XCTAssertEqual(pixel.a, 255, label)
+            }
+        }
+    }
+
     // MARK: - Capture sounds
 
     func testCaptureSoundRawValuesStayStable() {
@@ -107,6 +145,12 @@ final class OverlayUtilityTests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    private func solidImage(r: CGFloat, b: CGFloat) -> CGImage {
+        let bitmap = EditorFixTests.Bitmap(width: 200, height: 150)
+        bitmap.fill(CGRect(x: 0, y: 0, width: 200, height: 150), r: r, g: 0, b: b)
+        return bitmap.image()
+    }
 
     private func makeUnsavedCapture(image: CGImage) -> QuickAccessCapture {
         QuickAccessCapture(
