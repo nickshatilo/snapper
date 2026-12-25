@@ -9,56 +9,56 @@ private let historyThumbnailCache: NSCache<NSString, NSImage> = {
 
 struct HistoryBrowserView: View {
     let historyManager: HistoryManager
-    @State private var records: [CaptureRecord] = []
-    @State private var results: [CaptureRecord] = []
-    @State private var totalSize = 0
+    @State private var library: HistoryLibrary
     @State private var searchText = ""
-    @State private var query = ""
     @FocusState private var searching: Bool
     @AppStorage("historyShowsGrid") private var showGrid = true
-    @State private var selectedFilter: CaptureMode?
-    @State private var selectedRecords: Set<UUID> = []
     @State private var confirmingRemoval = false
 
     private let columns = [GridItem(.adaptive(minimum: 210, maximum: 320), spacing: 16)]
     // Timer captures are filed under their actual mode. OCR only copies text.
     private static let filterModes: [CaptureMode] = [.fullscreen, .area, .window, .scroll]
 
+    init(historyManager: HistoryManager) {
+        self.historyManager = historyManager
+        _library = State(initialValue: HistoryLibrary { historyManager.fetchAll() })
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             toolbar
             Divider()
-            if results.isEmpty {
+            if library.results.isEmpty {
                 emptyState
             } else if showGrid {
                 ScrollView {
                     LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
-                        ForEach(results, id: \.id) { record in
+                        ForEach(library.results, id: \.id) { record in
                             item(record, grid: true)
                         }
                     }
                     .padding(18)
                 }
             } else {
-                List(results, id: \.id) { record in
+                List(library.results, id: \.id) { record in
                     item(record, grid: false)
                 }
             }
             Divider()
             statusBar
         }
-        .onAppear(perform: reloadRecords)
+        .onAppear { library.reload() }
         .task(id: searchText) {
             if !searchText.isEmpty {
                 do { try await Task.sleep(for: .milliseconds(150)) }
                 catch { return }
             }
-            query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-            updateResults()
+            library.query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            library.updateResults()
         }
-        .onChange(of: selectedFilter) { updateResults() }
-        .onReceive(NotificationCenter.default.publisher(for: .historyDidChange)) { _ in
-            reloadRecords()
+        .onChange(of: library.selectedFilter) { library.updateResults() }
+        .onReceive(NotificationCenter.default.publisher(for: .historyDidChange)) { notification in
+            library.historyDidChange(notification)
         }
         .alert("Remove selected captures from history?", isPresented: $confirmingRemoval) {
             Button("Remove", role: .destructive, action: deleteSelected)
@@ -91,7 +91,7 @@ struct HistoryBrowserView: View {
             }
             .frame(maxWidth: 350)
             Spacer(minLength: 0)
-            Picker("Capture type", selection: $selectedFilter) {
+            Picker("Capture type", selection: $library.selectedFilter) {
                 Text("All captures").tag(nil as CaptureMode?)
                 ForEach(Self.filterModes, id: \.self) { mode in
                     Text(mode.displayName).tag(mode as CaptureMode?)
@@ -115,19 +115,19 @@ struct HistoryBrowserView: View {
 
     private var emptyState: some View {
         VStack(spacing: 10) {
-            Image(systemName: records.isEmpty ? "photo.on.rectangle.angled" : "magnifyingglass")
+            Image(systemName: library.records.isEmpty ? "photo.on.rectangle.angled" : "magnifyingglass")
                 .font(.system(size: 38))
                 .foregroundStyle(.tint)
                 .padding(.bottom, 6)
-            Text(records.isEmpty ? "No captures yet" : "No matching captures")
+            Text(library.records.isEmpty ? "No captures yet" : "No matching captures")
                 .font(.title2.weight(.semibold))
-            if records.isEmpty {
+            if library.records.isEmpty {
                 Text("Take a screenshot from the Snapper menu to see it here.")
                     .foregroundStyle(.secondary)
             } else {
                 Button("Clear filters") {
                     searchText = ""
-                    selectedFilter = nil
+                    library.selectedFilter = nil
                 }
             }
         }
@@ -136,13 +136,13 @@ struct HistoryBrowserView: View {
 
     private var statusBar: some View {
         HStack {
-            if selectedRecords.isEmpty {
-                Text(results.count == 1 ? "1 capture" : "\(results.count) captures")
+            if library.selectedRecords.isEmpty {
+                Text(library.results.count == 1 ? "1 capture" : "\(library.results.count) captures")
                 Spacer()
-                Text("Library · \(ByteCountFormatter.string(fromByteCount: Int64(totalSize), countStyle: .file))")
+                Text("Library · \(ByteCountFormatter.string(fromByteCount: Int64(library.totalSize), countStyle: .file))")
             } else {
-                Text("\(selectedRecords.count) selected")
-                Button("Deselect All") { selectedRecords.removeAll() }
+                Text("\(library.selectedRecords.count) selected")
+                Button("Deselect All") { library.selectedRecords.removeAll() }
                 Spacer()
                 Button("Remove from History", role: .destructive) { confirmingRemoval = true }
             }
@@ -156,7 +156,7 @@ struct HistoryBrowserView: View {
 
     private func item(_ record: CaptureRecord, grid: Bool) -> some View {
         FileAvailability(path: record.filePath) { status in
-            let selected = selectedRecords.contains(record.id)
+            let selected = library.selectedRecords.contains(record.id)
             let layout = grid ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
                               : AnyLayout(HStackLayout(spacing: 12))
             layout {
@@ -217,10 +217,10 @@ struct HistoryBrowserView: View {
     }
 
     private func toggleSelection(_ record: CaptureRecord) {
-        if selectedRecords.contains(record.id) {
-            selectedRecords.remove(record.id)
+        if library.selectedRecords.contains(record.id) {
+            library.selectedRecords.remove(record.id)
         } else {
-            selectedRecords.insert(record.id)
+            library.selectedRecords.insert(record.id)
         }
     }
 
@@ -268,32 +268,11 @@ struct HistoryBrowserView: View {
     }
 
     private func deleteSelected() {
-        for record in results where selectedRecords.contains(record.id) {
+        for record in library.results where library.selectedRecords.contains(record.id) {
             removeThumbnailFromCache(for: record)
         }
-        historyManager.delete(recordIDs: selectedRecords)
-        selectedRecords.removeAll()
-    }
-
-    private func reloadRecords() {
-        records = historyManager.fetchAll()
-        totalSize = records.reduce(0) { $0 + $1.fileSize }
-        updateResults()
-    }
-
-    // Only scan OCR text when the query, filter, or underlying records change.
-    private func updateResults() {
-        results = records.filter { record in
-            if let selectedFilter, record.captureType != selectedFilter.rawValue { return false }
-            return query.isEmpty ||
-                record.applicationName?.localizedCaseInsensitiveContains(query) == true ||
-                record.captureType.localizedCaseInsensitiveContains(query) ||
-                (record.filePath as NSString).lastPathComponent.localizedCaseInsensitiveContains(query) ||
-                record.ocrText?.localizedCaseInsensitiveContains(query) == true
-        }
-        if !selectedRecords.isEmpty {
-            selectedRecords.formIntersection(results.map(\.id))
-        }
+        historyManager.delete(recordIDs: library.selectedRecords)
+        library.selectedRecords.removeAll()
     }
 
     private func removeThumbnailFromCache(for record: CaptureRecord) {
