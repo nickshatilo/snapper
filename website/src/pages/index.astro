@@ -4,6 +4,7 @@ import Shortcuts from "../components/Shortcuts.astro";
 import Stickers from "../components/Stickers.astro";
 import LiftPhoto from "../components/LiftPhoto.astro";
 import CaptureDemo from "../components/CaptureDemo.astro";
+import balloons from "../assets/balloons.webp";
 
 const title = "Snapper — Screenshot Tool for macOS";
 const description = "Capture a window, a region or a scrolling page. Annotate screenshots and copy text locally with Snapper, a free, open-source screenshot tool for macOS.";
@@ -17,7 +18,7 @@ const dmg = "https://github.com/nickshatilo/snapper/releases/latest/download/Sna
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="preload" href="/balloons.webp" as="image" fetchpriority="high" />
+    <link rel="preload" href={balloons.src} as="image" fetchpriority="high" />
     <script is:inline>
       const systemTheme = matchMedia("(prefers-color-scheme: dark)");
       let savedTheme;

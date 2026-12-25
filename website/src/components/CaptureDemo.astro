@@ -1,4 +1,6 @@
 ---
+import balloons from "../assets/balloons.webp";
+
 const modes = [
   { id: "area", name: "Area", hint: "Tap to move the frame. Drag a corner to resize." },
   { id: "screen", name: "Screen", path: "M4 4h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM12 18v3m-4 0h8", hint: "Screen captures the whole scene." },
@@ -24,7 +26,7 @@ const modes = [
       <div class="strip" tabindex="0" aria-label="Scroll through the sample photos">
         <img src="/lake.webp" alt="Alpine lake" loading="lazy" />
         <img src="/peaks.webp" alt="Starry peaks" loading="lazy" />
-        <img src="/balloons.webp" alt="Hot air balloons" loading="lazy" />
+        <img src={balloons.src} alt="Hot air balloons" loading="lazy" />
       </div>
       <div class="quote"><mark>Alpine lake</mark></div>
     </div>
