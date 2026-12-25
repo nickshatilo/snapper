@@ -166,8 +166,10 @@ final class HistoryManager {
         }
     }
 
-    /// One OCR at a time, at background priority, so a burst of captures
-    /// doesn't run several Vision requests in parallel.
+    /// One OCR at a time, so a burst of captures doesn't run several Vision
+    /// requests in parallel. The recognition task runs at utility priority
+    /// because Vision serializes requests, and text the user is waiting for
+    /// would otherwise wait on background-priority work.
     private let ocrQueue = DispatchQueue(label: "com.snapper.history.ocr", qos: .background)
     /// Keep a queued RGBA image near or below 64 MiB, even for long pages.
     private static let ocrMaxPixels: CGFloat = 16 * 1024 * 1024
@@ -185,7 +187,7 @@ final class HistoryManager {
 
             let recognized = OCRResultBox()
             let done = DispatchSemaphore(value: 0)
-            Task.detached(priority: .background) {
+            Task.detached(priority: .utility) {
                 recognized.text = try? await TextRecognitionService.recognizeText(in: ocrImage)
                 done.signal()
             }
