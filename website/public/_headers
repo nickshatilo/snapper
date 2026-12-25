@@ -1,0 +1,5 @@
+# These names contain a content hash, so a saved copy is never out of date.
+# Not "immutable" for a year: the rule also applies to 404s, and a file missed
+# during a deploy would stay broken. This way it recovers after about a day.
+/_astro/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=31536000
