@@ -196,14 +196,19 @@ final class HistoryManager {
 
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    // The record may also have been deleted while OCR ran.
-                    guard let record = Self.fetchRecord(recordID, in: modelContainer) else { return }
-                    record.ocrText = text
-                    try? modelContainer.mainContext.save()
-                    NotificationCenter.default.post(name: .historyDidChange, object: nil)
+                    Self.storeRecognizedText(text, for: recordID, in: modelContainer)
                 }
             }
         }
+    }
+
+    @MainActor
+    static func storeRecognizedText(_ text: String, for recordID: UUID, in modelContainer: ModelContainer) {
+        // The record may also have been deleted while OCR ran.
+        guard let record = fetchRecord(recordID, in: modelContainer) else { return }
+        record.ocrText = text
+        try? modelContainer.mainContext.save()
+        NotificationCenter.default.post(name: .historyDidChange, object: HistoryChange.recognizedText)
     }
 
     static func downscaledForOCR(_ image: CGImage) -> CGImage {
@@ -353,6 +358,14 @@ struct HistoryFileUpdate {
     let recordID: UUID
     let url: URL
     let fileSize: Int
+}
+
+/// Posted as the object of `.historyDidChange` when a change is narrower than
+/// "anything may be different". Without one, listeners reload everything.
+enum HistoryChange {
+    /// Recognized text was stored on an existing record. No record was added
+    /// or removed, and nothing else about it changed.
+    case recognizedText
 }
 
 extension Notification.Name {
