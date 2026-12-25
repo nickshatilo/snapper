@@ -5,6 +5,8 @@ final class PinnedScreenshotManager {
     private let appState: AppState
     private var observerTokens: [NSObjectProtocol] = []
     private var persistWorkItem: DispatchWorkItem?
+    /// The pending save is the first one for a newly pinned image.
+    private var isNewPinSavePending = false
     private let defaults: UserDefaults
     private let pinsDirectory: URL
     private var unrestored: [UUID: [String: Any]] = [:]
@@ -93,7 +95,8 @@ final class PinnedScreenshotManager {
             self?.schedulePersist()
         }
         if persist {
-            persistState()
+            // Encoding here would hold up the pin's first appearance.
+            schedulePersist(forNewPin: true)
         }
     }
 
@@ -104,7 +107,11 @@ final class PinnedScreenshotManager {
     }
 
     /// Moves, resizes and opacity scrolls fire continuously; coalesce them.
-    private func schedulePersist() {
+    /// Until a new pin's first save it exists only in memory, so nothing may
+    /// postpone that save. It writes every pin, so it covers later changes too.
+    private func schedulePersist(forNewPin isNewPin: Bool = false) {
+        guard !isNewPinSavePending else { return }
+        isNewPinSavePending = isNewPin
         persistWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in
             self?.persistState()
@@ -116,6 +123,7 @@ final class PinnedScreenshotManager {
     private func persistState() {
         persistWorkItem?.cancel()
         persistWorkItem = nil
+        isNewPinSavePending = false
         var states = Array(unrestored.values)
         try? FileManager.default.createDirectory(at: pinsDirectory, withIntermediateDirectories: true)
         for (id, panel) in panels {
