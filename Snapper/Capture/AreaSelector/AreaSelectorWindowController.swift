@@ -377,6 +377,11 @@ final class AreaSelectorWindowController {
         }
     }
 
+    /// Closes at once and answers as if Escape was pressed, even during a drag.
+    func dismiss() {
+        finish(with: nil)
+    }
+
     /// Pairs each screen with its display's snapshot. Main thread only: reads
     /// `NSScreen` for the AppKit frames the overlays and magnifier work in.
     private func makeFrozenSnapshot(from snapshots: [ScreenCaptureService.DisplaySnapshot]) -> FrozenScreenSnapshot? {

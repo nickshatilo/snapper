@@ -19,27 +19,28 @@ final class TimerCaptureController {
     private let notificationCenter: NotificationCenter
     private var countdownWindow: NSWindow?
     private var timer: Timer?
-    private var observerToken: NSObjectProtocol?
+    private var observerTokens: [NSObjectProtocol] = []
     private var globalKeyMonitor: Any?
     private var localKeyMonitor: Any?
 
     init(notificationCenter: NotificationCenter = .default) {
         self.notificationCenter = notificationCenter
-        observerToken = notificationCenter.addObserver(
+        observerTokens.append(notificationCenter.addObserver(
             forName: .startTimerCapture,
             object: nil,
             queue: .main
         ) { [weak self] notification in
             let request = notification.object as? TimerCaptureRequest ?? .default
             self?.start(seconds: request.normalizedSeconds, mode: request.normalizedMode)
-        }
+        })
+        observerTokens.append(notificationCenter.addObserver(forName: .cancelCapture, object: nil, queue: .main) { [weak self] _ in
+            self?.cancelCountdown()
+        })
     }
 
     deinit {
         cancelExistingCountdown()
-        if let observerToken {
-            notificationCenter.removeObserver(observerToken)
-        }
+        observerTokens.forEach(notificationCenter.removeObserver)
     }
 
     func start(seconds: Int, mode: CaptureMode) {
