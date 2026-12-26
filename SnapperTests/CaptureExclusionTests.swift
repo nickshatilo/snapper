@@ -89,6 +89,8 @@ final class CaptureExclusionTests: XCTestCase {
             window("Safari", pid: 3, area),
             window("Notes", pid: 4, area),
         ]), "Safari")
+        let floating = window("Player", pid: 1, area, layer: 3)
+        XCTAssertEqual(ScreenWindow.frontmostApp(windows: [floating]), "Player")
         XCTAssertNil(ScreenWindow.frontmostApp(windows: []))
     }
 }

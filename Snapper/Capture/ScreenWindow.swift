@@ -64,9 +64,11 @@ struct ScreenWindow {
     }
 
     /// The app the user was in, as far as a picture of the whole screen shows:
-    /// the owner of the frontmost normal window, or nil with only the desktop.
+    /// the owner of the frontmost normal window, else of a floating one, or nil
+    /// with only the desktop.
     static func frontmostApp(windows: [ScreenWindow]) -> String? {
         // Some apps keep tiny helper windows that nobody can see.
-        windows.first { $0.layer == 0 && $0.frame.width > 50 && $0.frame.height > 50 }?.appName
+        let visible = windows.filter { $0.frame.width > 50 && $0.frame.height > 50 }
+        return (visible.first { $0.layer == 0 } ?? visible.first)?.appName
     }
 }
