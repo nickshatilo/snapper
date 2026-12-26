@@ -142,6 +142,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showOnboarding() {
         onboardingWindowController = OnboardingWindowController(appState: appState)
         onboardingWindowController?.showWindow(nil)
+        // macOS doesn't always make a reopened app the active one, and setup
+        // would then open behind the window in front.
+        onboardingWindowController?.window?.orderFrontRegardless()
 
         // On the second launch the updater asks about automatic checks. Setup
         // can need a relaunch, and that question would land on top of it.
