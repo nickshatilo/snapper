@@ -127,7 +127,7 @@ final class AreaSelectorWindowController {
     private var grab: Grab?
     /// What Return captures while nothing is drawn.
     private var lastArea: CGRect?
-    private var earlyReturnKey: EarlyReturnKey?
+    private var earlyKeys: EarlyKeys?
     private var isTakingSnapshot = false
     /// Return came while the snapshot was still being taken.
     private var repeatsWhenReady = false
@@ -164,7 +164,6 @@ final class AreaSelectorWindowController {
         installKeyMonitor()
         lastArea = offersLastArea ? LastArea.load()?.rect(on: LastArea.Screen.connected) : nil
         repeatsWhenReady = false
-        earlyReturnKey = lastArea == nil ? nil : EarlyReturnKey { [weak self] in self?.repeatLastArea() }
 
         guard freezeScreen || showMagnifier else {
             presentOverlays(showMagnifier: showMagnifier)
@@ -172,19 +171,31 @@ final class AreaSelectorWindowController {
         }
 
         isTakingSnapshot = true
+        let start = ProcessInfo.processInfo.systemUptime
+        if !NSApp.isActive {
+            earlyKeys = EarlyKeys { [weak self] key in
+                switch key {
+                case .enter: self?.repeatLastArea()
+                case .escape: self?.cancel()
+                }
+            }
+        }
         // Snapshot first, present after: once Snapper activates, the user's
         // window is drawn in its inactive state, and that is what the frozen
         // frame would show.
         Task { @MainActor [weak self] in
             guard let captureService = self?.captureService else { return }
-            self?.frozenWindows = ScreenWindow.onScreen()
+            // Off the main thread, which has to stay free to release the keys.
+            let windows = await Task.detached(priority: .userInitiated) { ScreenWindow.onScreen() }.value
+            self?.frozenWindows = windows
             // Without a snapshot (e.g. no Screen Recording permission) the
             // selector still works, just unfrozen and without a magnifier.
             let snapshots = try? await captureService.captureDisplaySnapshots(showsCursor: showsCursor && freezeScreen)
             guard let self, !self.didFinish, !self.didClose else { return }
             self.isTakingSnapshot = false
             self.frozenSnapshot = snapshots.flatMap { self.makeFrozenSnapshot(from: $0) }
-            if self.repeatsWhenReady {
+            // After a long wait, Return was no longer meant for this.
+            if self.repeatsWhenReady, ProcessInfo.processInfo.systemUptime - start < EarlyKeys.limit {
                 self.repeatLastArea()
             } else {
                 self.presentOverlays(showMagnifier: showMagnifier)
@@ -244,7 +255,7 @@ final class AreaSelectorWindowController {
 
     func close() {
         didClose = true
-        earlyReturnKey = nil
+        earlyKeys = nil
         if let localKeyMonitor {
             NSEvent.removeMonitor(localKeyMonitor)
             self.localKeyMonitor = nil
@@ -526,6 +537,7 @@ final class AreaSelectorWindowController {
     private func finish(with result: AreaSelectionResult?) {
         guard !didFinish else { return }
         didFinish = true
+        earlyKeys?.release()
         // Avoid tearing down windows while AppKit is still dispatching the current mouse/key event.
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }

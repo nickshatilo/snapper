@@ -63,6 +63,50 @@ final class AreaSelectorTests: XCTestCase {
         XCTAssertNil(AreaFrame.visiblePart(of: CGRect(x: 1100, y: 500, width: 50, height: 50), on: uneven))
     }
 
+    @MainActor
+    func testKeysHeldWhileFreezingAreAlwaysGivenBack() {
+        var held: Set<EarlyKeys.Key> = [], enterIsDown = false
+        func keys(limit: TimeInterval = 60) -> EarlyKeys {
+            EarlyKeys(limit: limit, isEnterDown: { enterIsDown }, hold: { key, _ in
+                held.insert(key)
+                return { held.remove(key) }
+            }, pressed: { _ in })
+        }
+        func wait(_ seconds: TimeInterval) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+
+        var early: EarlyKeys? = keys()
+        XCTAssertEqual(held, [.enter, .escape])
+        early?.release()
+        XCTAssertEqual(held, [])
+
+        early = keys()
+        early = nil
+        XCTAssertEqual(held, [], "Closing the selector gives them back")
+
+        early = keys(limit: 0.05)
+        wait(0.2)
+        XCTAssertEqual(held, [], "A slow freeze gives them back")
+
+        // Return still down from the palette counts from its release.
+        enterIsDown = true
+        early = keys()
+        wait(0.05)
+        XCTAssertEqual(held, [.escape])
+        enterIsDown = false
+        wait(0.05)
+        XCTAssertEqual(held, [.enter, .escape])
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        XCTAssertEqual(held, [], "Snapper has the keyboard now")
+
+        enterIsDown = true
+        early = keys(limit: 0.05)
+        wait(0.2)
+        enterIsDown = false
+        wait(0.05)
+        XCTAssertEqual(held, [], "Nothing is taken after the limit")
+        withExtendedLifetime(early) {}
+    }
+
     func testFullScreenCaptureUsesTheDisplayTheMouseIsOn() {
         // CG coordinates: a second display to the left of and above the main one.
         let frames = [CGRect(x: 0, y: 0, width: 1000, height: 800), CGRect(x: -1600, y: -100, width: 1600, height: 900)]

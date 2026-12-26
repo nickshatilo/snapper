@@ -25,6 +25,16 @@ enum Page {
     private final class PageWindow: NSWindow {
         override var canBecomeKey: Bool { true }
         override var canBecomeMain: Bool { true }
+
+        /// Writes down every key that reaches the page.
+        override func keyDown(with event: NSEvent) {
+            guard let path = ProcessInfo.processInfo.environment["PILOT_KEYS"] else { return }
+            if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: nil) }
+            guard let file = FileHandle(forWritingAtPath: path) else { return }
+            file.seekToEndOfFile()
+            file.write(Data("\(event.keyCode)\n".utf8))
+            try? file.close()
+        }
     }
 
     private final class PatternView: NSView {
