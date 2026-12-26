@@ -59,9 +59,10 @@ enum Input {
     }
 
     /// Drags in steps, as a hand does; `hold` waits before letting go, which
-    /// drops into other apps need. Returns when the button was released.
+    /// drops into other apps need. `option` holds that key while letting go.
+    /// Returns when the button was released.
     @discardableResult
-    static func drag(from start: CGPoint, to end: CGPoint, steps: Int = 20, hold: Double = 0.05) -> Date {
+    static func drag(from start: CGPoint, to end: CGPoint, steps: Int = 20, hold: Double = 0.05, option: Bool = false) -> Date {
         move(to: start)
         pause(0.1)
         mouse(.leftMouseDown, start)
@@ -74,9 +75,23 @@ enum Input {
             ))
             pause(0.012)
         }
+        if option { post(kVK_Option, down: true, .maskAlternate) }
         pause(hold)
+        mouse(.leftMouseUp, end, flags: option ? .maskAlternate : [])
+        let released = Date()
+        if option { post(kVK_Option, down: false, []) }
+        return released
+    }
+
+    /// Drags so fast that the last stretch comes only with letting go.
+    static func flick(from start: CGPoint, to end: CGPoint) {
+        move(to: start)
+        pause(0.1)
+        mouse(.leftMouseDown, start)
+        pause(0.05)
+        mouse(.leftMouseDragged, CGPoint(x: ((start.x + end.x) / 2).rounded(), y: ((start.y + end.y) / 2).rounded()))
         mouse(.leftMouseUp, end)
-        return Date()
+        pause(0.05)
     }
 
     static func pause(_ seconds: Double) { usleep(useconds_t(seconds * 1_000_000)) }
@@ -89,9 +104,10 @@ enum Input {
         pause(0.01)
     }
 
-    private static func mouse(_ type: CGEventType, _ point: CGPoint, clicks: Int = 1) {
+    private static func mouse(_ type: CGEventType, _ point: CGPoint, clicks: Int = 1, flags: CGEventFlags = []) {
         let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
         event?.setIntegerValueField(.mouseEventClickState, value: Int64(clicks))
+        event?.flags.formUnion(flags)
         event?.post(tap: .cghidEventTap)
     }
 }

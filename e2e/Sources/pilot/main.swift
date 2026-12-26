@@ -2,10 +2,18 @@ import AppKit
 
 setvbuf(stdout, nil, _IOLBF, 0)
 let journeys: [Journey] = [
-    .areaCapture, .areaCaptureLive, .shortcuts,
+    .areaCapture,
+    .areaCaptureLive,
+    .shortcuts,
     .automationLinks,
     .formatHEIC,
-    .overlayAutoClose, .overlayKeyboard,
+    .overlayAutoClose,
+    .overlayKeyboard,
+    .areaAdjust,
+    .areaRepeat,
+    .areaCursor,
+    .areaCursorLive,
+    .codeCopy,
 ]
 
 let arguments = Array(CommandLine.arguments.dropFirst())

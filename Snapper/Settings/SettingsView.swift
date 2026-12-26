@@ -264,6 +264,18 @@ struct SettingsView: View {
                 subtitle: "Keep drop shadows when capturing windows.",
                 isOn: appState.windowCaptureIncludeShadow
             )
+
+            ToggleRow(
+                title: "All Displays in One Picture",
+                subtitle: "Off, a full screen capture shows only the display your pointer is on.",
+                isOn: appState.captureAllDisplays
+            )
+
+            ToggleRow(
+                title: "Include the Cursor",
+                subtitle: "Show the pointer in full screen, area and window captures.",
+                isOn: appState.includeCursor
+            )
         }
     }
 

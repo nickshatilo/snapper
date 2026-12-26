@@ -32,7 +32,8 @@ final class OCRCaptureController {
         case failed, empty, clipboardChanged, copy(String)
 
         init(text: String?, initialChangeCount: Int, currentChangeCount: Int) {
-            guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+            // Never trimmed: spaces in a code can be part of it.
+            guard let text else {
                 self = .failed
                 return
             }
@@ -101,7 +102,12 @@ final class OCRCaptureController {
                     selection.focusRestorer?.restore()
                 }
 
-                let recognized = try? await TextRecognitionService.recognizeText(in: image)
+                async let foundCodes = Task.detached(priority: .userInitiated) {
+                    (try? RecognizedCode.find(in: image)) ?? []
+                }.value
+                let blocks = try? await TextRecognitionService.recognizeTextBlocks(in: image)
+                let codes = await foundCodes
+                let content = blocks == nil && codes.isEmpty ? nil : CopiedContent(blocks: blocks ?? [], codes: codes)
 
                 let isCancelled = Task.isCancelled
                 await MainActor.run {
@@ -112,7 +118,7 @@ final class OCRCaptureController {
                     let center = CGPoint(x: rect.midX, y: rect.midY)
                     let screen = NSScreen.screens.first { $0.frame.contains(center) }
                     switch RecognitionOutcome(
-                        text: recognized,
+                        text: content?.text,
                         initialChangeCount: initialChangeCount,
                         currentChangeCount: NSPasteboard.general.changeCount
                     ) {
@@ -123,7 +129,12 @@ final class OCRCaptureController {
                     case .clipboardChanged:
                         PasteboardHelper.showStatus("Kept newer clipboard item", systemImage: "clipboard", on: screen)
                     case .copy(let text):
-                        if !PasteboardHelper.copyText(text, showsConfirmation: true, confirmationScreen: screen) {
+                        // A link is only ever copied. What a code says to open can't be trusted.
+                        if PasteboardHelper.copyText(text) {
+                            PasteboardHelper.showStatus(
+                                content?.message ?? "Copied", systemImage: "checkmark.circle.fill", on: screen
+                            )
+                        } else {
                             PasteboardHelper.showStatus("Couldn’t copy text", systemImage: "exclamationmark.triangle", on: screen)
                         }
                     }

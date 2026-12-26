@@ -71,6 +71,16 @@ final class AppState {
         didSet { enqueueDefault(windowCaptureIncludeShadow, forKey: Constants.Keys.windowCaptureIncludeShadow) }
     }
 
+    /// Whether a full screen capture shows every display in one picture, or
+    /// only the one the mouse is on.
+    var captureAllDisplays: Bool {
+        didSet { enqueueDefault(captureAllDisplays, forKey: Constants.Keys.captureAllDisplays) }
+    }
+
+    var includeCursor: Bool {
+        didSet { enqueueDefault(includeCursor, forKey: Constants.Keys.includeCursor) }
+    }
+
     var overlayCorner: OverlayCorner {
         didSet {
             enqueueDefault(overlayCorner.rawValue, forKey: Constants.Keys.overlayCorner)
@@ -105,7 +115,7 @@ final class AppState {
         }
     }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, historyDirectory: URL = Constants.App.historyDirectory) {
         self.defaults = defaults
 
         self.isFirstRun = !defaults.bool(forKey: Constants.Keys.hasLaunchedBefore)
@@ -141,6 +151,21 @@ final class AppState {
         self.freezeScreen = defaults.object(forKey: Constants.Keys.freezeScreen) as? Bool ?? true
         self.retina2x = defaults.object(forKey: Constants.Keys.retina2x) as? Bool ?? true
         self.windowCaptureIncludeShadow = defaults.object(forKey: Constants.Keys.windowCaptureIncludeShadow) as? Bool ?? true
+
+        if let captureAllDisplays = defaults.object(forKey: Constants.Keys.captureAllDisplays) as? Bool {
+            self.captureAllDisplays = captureAllDisplays
+        } else {
+            // An update must not leave displays out of the captures of people
+            // who are used to having them all: what is missing can't be added
+            // later. They may never have finished setup, but every launch made
+            // a History store. Stored now, before this one makes its own.
+            let usedBefore = Constants.Keys.olderSettings.contains { defaults.object(forKey: $0) != nil }
+                || ((try? FileManager.default.contentsOfDirectory(atPath: historyDirectory.path)) ?? [])
+                    .contains { $0.hasPrefix("History.store") }
+            self.captureAllDisplays = usedBefore
+            defaults.set(usedBefore, forKey: Constants.Keys.captureAllDisplays)
+        }
+        self.includeCursor = defaults.bool(forKey: Constants.Keys.includeCursor)
 
         if let raw = defaults.string(forKey: Constants.Keys.overlayCorner),
            let corner = OverlayCorner(rawValue: raw) {

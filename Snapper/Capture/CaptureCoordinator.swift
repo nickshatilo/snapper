@@ -134,10 +134,16 @@ final class CaptureCoordinator {
     }
 
     private func captureFullscreen(options: CaptureOptions) {
+        // Read now: the mouse may move on to another display meanwhile.
+        let mouse = options.allDisplays ? nil : CoordinateSpace.appKitToCG(NSEvent.mouseLocation)
         Task {
             do {
-                let appName = ScreenWindow.frontmostApp(windows: ScreenWindow.onScreen())
-                let capture = try await captureService.captureAllDisplays(retinaScale: options.retina2x)
+                let windows = ScreenWindow.onScreen()
+                let capture = try await captureService.captureFullscreen(
+                    at: mouse, retinaScale: options.retina2x, showsCursor: options.includeCursor
+                )
+                // Only a window on the captured display can name the app.
+                let appName = ScreenWindow.frontmostApp(windows: windows.filter { $0.frame.intersects(capture.sourceRect) })
                 let result = CaptureResult(
                     image: capture.image,
                     mode: .fullscreen,
@@ -168,6 +174,7 @@ final class CaptureCoordinator {
             let rect = selection.rect
             // Convert on the main thread; the task below runs off it.
             let cgRect = CoordinateSpace.appKitToCG(rect)
+            let lastArea = LastArea(rect, on: LastArea.Screen.connected)
 
             Task {
                 do {
@@ -179,9 +186,11 @@ final class CaptureCoordinator {
                     } else {
                         image = try await self.captureService.captureRect(
                             cgRect,
-                            retinaScale: options.retina2x
+                            retinaScale: options.retina2x,
+                            showsCursor: options.includeCursor
                         )
                     }
+                    LastArea.save(lastArea)
                     let result = CaptureResult(
                         image: image,
                         mode: .area,
@@ -202,7 +211,9 @@ final class CaptureCoordinator {
         areaSelectorController?.show(
             freezeScreen: options.freezeScreen,
             showMagnifier: options.showMagnifier,
-            retinaScale: options.retina2x
+            retinaScale: options.retina2x,
+            showsCursor: options.includeCursor,
+            offersLastArea: true
         )
     }
 
@@ -224,7 +235,8 @@ final class CaptureCoordinator {
                     let capture = try await self.captureService.captureWindow(
                         windowInfo.window,
                         retinaScale: options.retina2x,
-                        includeShadow: options.includeShadow
+                        includeShadow: options.includeShadow,
+                        showsCursor: options.includeCursor
                     )
                     let result = CaptureResult(
                         image: capture.image,

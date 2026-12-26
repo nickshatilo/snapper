@@ -48,6 +48,7 @@ final class Stage {
         let page = Process()
         page.executableURL = Bundle.main.executableURL
         page.arguments = ["page", "\(Int(frame.minX)),\(Int(frame.minY)),\(Int(frame.width)),\(Int(frame.height))"] + text
+        page.environment = ProcessInfo.processInfo.environment.merging(["PILOT_KEYS": keysFile.path]) { $1 }
         try page.run()
         pages.append(page)
         try waitFor("the test page to come to the front", timeout: 10) {
@@ -61,6 +62,13 @@ final class Stage {
     private static func frontmostPID() -> pid_t? {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
         return list?.first { $0[kCGWindowLayer as String] as? Int == 0 }?[kCGWindowOwnerPID as String] as? pid_t
+    }
+
+    private var keysFile: URL { folder.appendingPathComponent("keys.txt") }
+
+    /// The codes of the keys that reached the pages so far.
+    var keysOnPage: [Int] {
+        ((try? String(contentsOf: keysFile, encoding: .utf8)) ?? "").split(separator: "\n").compactMap { Int($0) }
     }
 
     var savedFiles: [URL] {

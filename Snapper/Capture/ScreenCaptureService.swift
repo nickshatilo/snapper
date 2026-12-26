@@ -58,7 +58,7 @@ final class ScreenCaptureService {
 
     /// Captures every display separately at its native scale, e.g. as the
     /// frozen backdrop for area selection.
-    func captureDisplaySnapshots() async throws -> [DisplaySnapshot] {
+    func captureDisplaySnapshots(showsCursor: Bool = false) async throws -> [DisplaySnapshot] {
         try ensureScreenCapturePermission()
         let content = try await fetchShareableContent()
         guard !content.displays.isEmpty else {
@@ -75,7 +75,7 @@ final class ScreenCaptureService {
             let config = SCStreamConfiguration()
             config.width = max(1, Int(CGFloat(display.width) * scale))
             config.height = max(1, Int(CGFloat(display.height) * scale))
-            config.showsCursor = false
+            config.showsCursor = showsCursor
             config.captureResolution = .best
 
             let image = try await SCScreenshotManager.captureImage(
@@ -88,10 +88,30 @@ final class ScreenCaptureService {
         return snapshots
     }
 
-    func captureAllDisplays(retinaScale: Bool = true) async throws -> MultiDisplayCapture {
+    /// Captures the display `point` is on, or all of them in one picture
+    /// without a point.
+    func captureFullscreen(
+        at point: CGPoint?,
+        retinaScale: Bool = true,
+        showsCursor: Bool = false
+    ) async throws -> MultiDisplayCapture {
         try ensureScreenCapturePermission()
         let content = try await fetchShareableContent()
-        return try await captureDisplays(content.displays, in: content, retinaScale: retinaScale)
+        var displays = content.displays
+        if let point, let index = Self.displayIndex(at: point, in: displays.map(displayRect)) {
+            displays = [displays[index]]
+        }
+        return try await captureDisplays(displays, in: content, retinaScale: retinaScale, showsCursor: showsCursor)
+    }
+
+    /// The display `point` is on, or the nearest one: at the very edge the
+    /// mouse can be reported just outside of them all.
+    static func displayIndex(at point: CGPoint, in frames: [CGRect]) -> Int? {
+        func distance(_ frame: CGRect) -> CGFloat {
+            hypot(max(frame.minX - point.x, 0, point.x - frame.maxX), max(frame.minY - point.y, 0, point.y - frame.maxY))
+        }
+        return frames.firstIndex { $0.contains(point) }
+            ?? frames.indices.min { distance(frames[$0]) < distance(frames[$1]) }
     }
 
     struct WindowCapture {
@@ -100,7 +120,12 @@ final class ScreenCaptureService {
         let scale: CGFloat
     }
 
-    func captureWindow(_ window: SCWindow, retinaScale: Bool = true, includeShadow: Bool = true) async throws -> WindowCapture {
+    func captureWindow(
+        _ window: SCWindow,
+        retinaScale: Bool = true,
+        includeShadow: Bool = true,
+        showsCursor: Bool = false
+    ) async throws -> WindowCapture {
         try ensureScreenCapturePermission()
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let config = SCStreamConfiguration()
@@ -122,7 +147,7 @@ final class ScreenCaptureService {
             : window.frame.size
         config.width = max(1, Int((contentSize.width * scale).rounded()))
         config.height = max(1, Int((contentSize.height * scale).rounded()))
-        config.showsCursor = false
+        config.showsCursor = showsCursor
         config.captureResolution = .best
         config.shouldBeOpaque = false
         config.ignoreShadowsSingleWindow = !includeShadow
@@ -134,7 +159,7 @@ final class ScreenCaptureService {
         return WindowCapture(image: image, scale: scale)
     }
 
-    func captureRect(_ rect: CGRect, retinaScale: Bool = true) async throws -> CGImage {
+    func captureRect(_ rect: CGRect, retinaScale: Bool = true, showsCursor: Bool = false) async throws -> CGImage {
         try ensureScreenCapturePermission()
         let content = try await fetchShareableContent()
         let intersectingDisplays = content.displays.filter {
@@ -143,11 +168,12 @@ final class ScreenCaptureService {
 
         if intersectingDisplays.count > 1 {
             return try await captureDisplays(
-                intersectingDisplays, in: content, retinaScale: retinaScale, selection: rect
+                intersectingDisplays, in: content, retinaScale: retinaScale, showsCursor: showsCursor, selection: rect
             ).image
         }
 
         let context = try await prepareRectCapture(for: rect, content: content, retinaScale: retinaScale)
+        context.configuration.showsCursor = showsCursor
         return try await captureRect(rect, using: context)
     }
 
@@ -243,6 +269,7 @@ final class ScreenCaptureService {
         _ displays: [SCDisplay],
         in content: SCShareableContent,
         retinaScale: Bool,
+        showsCursor: Bool,
         selection: CGRect? = nil
     ) async throws -> MultiDisplayCapture {
         guard !displays.isEmpty else {
@@ -260,7 +287,7 @@ final class ScreenCaptureService {
             let config = SCStreamConfiguration()
             config.width = max(1, Int(frame.width * scale))
             config.height = max(1, Int(frame.height * scale))
-            config.showsCursor = false
+            config.showsCursor = showsCursor
             config.captureResolution = .best
 
             let image = try await SCScreenshotManager.captureImage(

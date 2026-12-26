@@ -8,10 +8,13 @@ final class AreaSelectorOverlayView: NSView {
 
     private var selectionRect: NSRect?
     private var selectionPixelSize: CGSize?
+    private var selectionHint: String?
+    private var lastArea: (rect: CGRect, hint: String?)?
     private var magnifierView: MagnifierView?
 
     private let overlayColor = NSColor.black.withAlphaComponent(0.3)
     private let selectionBorderColor = NSColor.white
+    private let hintFont = NSFont.systemFont(ofSize: 12)
     private let dimensionFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .medium)
     private let magnifierInset: CGFloat = 16
 
@@ -56,7 +59,22 @@ final class AreaSelectorOverlayView: NSView {
             context.fillPath(using: .evenOdd)
             drawFrame(rect, in: context)
             drawDimensionLabel(context: context, rect: rect)
+        } else if let lastArea {
+            drawLastArea(lastArea.rect, hint: lastArea.hint, in: context)
         }
+    }
+
+    private func drawLastArea(_ rect: CGRect, hint: String?, in context: CGContext) {
+        guard rect.intersects(bounds) else { return }
+        // Two colours, so it shows on light and dark alike.
+        context.setStrokeColor(NSColor.black.withAlphaComponent(0.35).cgColor)
+        context.stroke(rect.insetBy(dx: -1, dy: -1), width: 1)
+        context.setStrokeColor(NSColor.white.withAlphaComponent(0.6).cgColor)
+        context.stroke(rect, width: 1)
+        guard let hint else { return }
+        drawLabel(NSAttributedString(string: hint, attributes: [
+            .font: hintFont, .foregroundColor: NSColor.white,
+        ]), for: rect.intersection(bounds), in: context)
     }
 
     private func drawFrame(_ rect: CGRect, in context: CGContext) {
@@ -91,13 +109,21 @@ final class AreaSelectorOverlayView: NSView {
             w = Int(rect.width * scale)
             h = Int(rect.height * scale)
         }
-        let text = "\(w) × \(h) px"
-
-        let attrs: [NSAttributedString.Key: Any] = [
+        let text = NSMutableAttributedString(string: "\(w) × \(h) px", attributes: [
             .font: dimensionFont,
             .foregroundColor: NSColor.white,
-        ]
-        let size = (text as NSString).size(withAttributes: attrs)
+        ])
+        if let selectionHint {
+            text.append(NSAttributedString(string: "   " + selectionHint, attributes: [
+                .font: hintFont,
+                .foregroundColor: NSColor.white.withAlphaComponent(0.75),
+            ]))
+        }
+        drawLabel(text, for: rect, in: context)
+    }
+
+    private func drawLabel(_ text: NSAttributedString, for rect: CGRect, in context: CGContext) {
+        let size = text.size()
 
         let horizontalPadding: CGFloat = 10
         let verticalPadding: CGFloat = 5
@@ -131,25 +157,27 @@ final class AreaSelectorOverlayView: NSView {
         context.addPath(bgPath)
         context.fillPath()
 
-        (text as NSString).draw(at: NSPoint(x: labelX, y: labelY), withAttributes: attrs)
+        text.draw(at: NSPoint(x: labelX, y: labelY))
     }
 
-    @discardableResult
-    func clearSelection() -> Bool {
-        let hadSelection = selectionRect != nil
-        selectionRect = nil
-        selectionPixelSize = nil
-        if hadSelection {
-            needsDisplay = true
-        }
-        return hadSelection
-    }
-
-    func setSelectionRect(_ rect: CGRect?, pixelSize: CGSize?) {
-        let nextRect = rect
-        guard selectionRect != nextRect || selectionPixelSize != pixelSize else { return }
-        selectionRect = nextRect
+    /// `hint` follows the size in the label.
+    func setSelectionRect(_ rect: CGRect?, pixelSize: CGSize?, hint: String? = nil) {
+        guard selectionRect != rect || selectionPixelSize != pixelSize || selectionHint != hint else { return }
+        selectionRect = rect
         selectionPixelSize = pixelSize
+        selectionHint = hint
+        needsDisplay = true
+    }
+
+    func showLastArea(_ rect: CGRect, hint: String?) {
+        guard lastArea?.rect != rect || lastArea?.hint != hint else { return }
+        lastArea = (rect, hint)
+        needsDisplay = true
+    }
+
+    func clear() {
+        lastArea = nil
+        setSelectionRect(nil, pixelSize: nil)
         needsDisplay = true
     }
 
