@@ -45,17 +45,24 @@ enum PermissionChecker {
     }
 
     /// Quits and opens Snapper again, which can be what a newly granted
-    /// Screen Recording permission needs. A second copy would close itself
-    /// while this one is still running, so the new one waits for it to quit.
+    /// Screen Recording permission needs. Quitting can take a while or be
+    /// cancelled, so nothing is started until it is certain. A second copy
+    /// would close itself while this one runs, so that then waits for it to end.
     static func reopenSnapper() {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = [
-            "-c", "n=0; while kill -0 \"$0\" 2>/dev/null && [ $n -lt 100 ]; do sleep 0.1; n=$((n+1)); done; open \"$1\"",
-            "\(ProcessInfo.processInfo.processIdentifier)", Bundle.main.bundlePath,
-        ]
-        guard (try? process.run()) != nil else { return }
+        let token = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: nil
+        ) { _ in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = [
+                "-c", "while kill -0 \"$0\" 2>/dev/null; do sleep 0.1; done; open \"$1\"",
+                "\(ProcessInfo.processInfo.processIdentifier)", Bundle.main.bundlePath,
+            ]
+            try? process.run()
+        }
         NSApp.terminate(nil)
+        // Only reached when quitting was cancelled.
+        NotificationCenter.default.removeObserver(token)
     }
 
     /// Setup says what is missing in its own window. Returns false when it
