@@ -28,4 +28,22 @@ final class AreaSelectorTests: XCTestCase {
         let smallest = frame.dragged(.init(x: -1), by: CGPoint(x: 999, y: 0), within: displays)
         XCTAssertEqual(smallest.rect, CGRect(x: 114, y: 40, width: 6, height: 60))
     }
+
+    func testLastAreaFollowsItsDisplayAndIsIgnoredWhenItNoLongerFits() throws {
+        func screen(_ id: String, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat) -> LastArea.Screen {
+            .init(id: id, frame: CGRect(x: x, y: y, width: width, height: height))
+        }
+        let laptop = screen("laptop", 0, 0, 1000, 800), monitor = screen("monitor", 1000, 100, 1600, 900)
+        let onMonitor = try XCTUnwrap(LastArea(CGRect(x: 1100, y: 600, width: 300, height: 200), on: [laptop, monitor]))
+        let restored = try JSONDecoder().decode(LastArea.self, from: JSONEncoder().encode(onMonitor))
+        XCTAssertEqual(restored.rect(on: [laptop, monitor]), CGRect(x: 1100, y: 600, width: 300, height: 200))
+        XCTAssertEqual(restored.rect(on: [laptop, screen("monitor", -1600, 0, 1600, 900)]),
+                       CGRect(x: -1500, y: 500, width: 300, height: 200), "It moves with its display")
+        XCTAssertNil(restored.rect(on: [laptop]))
+        XCTAssertNil(restored.rect(on: [laptop, screen("monitor", 1000, 100, 350, 900)]))
+
+        let across = try XCTUnwrap(LastArea(CGRect(x: 900, y: 200, width: 400, height: 100), on: [laptop, monitor]))
+        XCTAssertNotNil(across.rect(on: [laptop, monitor]))
+        XCTAssertNil(across.rect(on: [monitor]))
+    }
 }

@@ -22,6 +22,8 @@ enum Constants {
         static let pinnedScreenshots = "pinnedScreenshots"
         static let windowCaptureIncludeShadow = "windowCaptureIncludeShadow"
         static let hotkeyBindings = "hotkeyBindings"
+        static let lastArea = "lastArea"
+        static let hasRepeatedArea = "hasRepeatedArea"
     }
 
     enum Defaults {

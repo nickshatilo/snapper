@@ -22,6 +22,19 @@ extension Stage {
         try expectPage(Pixels(file: file)!, at: origin, size: area.size, what: what)
         try waitFor("the area selector to close") { !self.selectorIsOpen }
     }
+
+    /// Changes what Snapper remembers so the area no longer fits the display.
+    func moveLastAreaOffScreen() throws {
+        let id = Snapper.bundleID as CFString
+        CFPreferencesAppSynchronize(id)
+        guard let data = CFPreferencesCopyAppValue("lastArea" as CFString, id) as? Data,
+              var saved = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              var area = saved["area"] as? [[Double]] else { throw Failure("Snapper remembers no area") }
+        area[0][0] = 100_000
+        saved["area"] = area
+        CFPreferencesSetAppValue("lastArea" as CFString, try JSONSerialization.data(withJSONObject: saved) as CFData, id)
+        CFPreferencesAppSynchronize(id)
+    }
 }
 
 extension Journey {
@@ -64,5 +77,44 @@ extension Journey {
         Input.click(middle, count: 2)
         try stage.expectCapture(of: area, after: first, what: "The double-clicked area")
         try expect(stage.savedFiles.count == 2, "Escape or the double click left \(stage.savedFiles.count - 1) captures, not 1")
+    }
+
+    static let areaRepeat = Journey(name: "area-repeat", title: "Press Return to capture the last area again") { stage in
+        try stage.snapper.start()
+        try stage.openPage(Stage.page)
+        let area = CGRect(x: 243, y: 227, width: 261, height: 183)
+
+        // With nothing to repeat, Return does nothing.
+        try stage.openSelector()
+        Input.press(kVK_Return)
+        Input.drag(from: area.origin, to: CGPoint(x: area.maxX, y: area.maxY))
+        try stage.expectCapture(of: area, after: [], what: "The first area")
+        var files = stage.savedFiles
+        try expect(files.count == 1, "Return with nothing to repeat made a capture")
+
+        try stage.openSelector()
+        Input.press(kVK_Return)
+        try stage.expectCapture(of: area, after: files, what: "The repeated area")
+        files = stage.savedFiles
+
+        // After a restart, and faster than the selector can open.
+        try expect(stage.snapper.quit(), "Snapper didn't quit")
+        try stage.snapper.start()
+        try stage.openPage(Stage.page)
+        Input.press(kVK_ANSI_4, [.maskCommand, .maskShift])
+        Input.press(kVK_Return)
+        try stage.expectCapture(of: area, after: files, what: "The area repeated after a restart")
+        files = stage.savedFiles
+
+        // A resolution or display change is the same as an area that is too far out.
+        try expect(stage.snapper.quit(), "Snapper didn't quit")
+        try stage.moveLastAreaOffScreen()
+        try stage.snapper.start()
+        try stage.openPage(Stage.page)
+        try stage.openSelector()
+        Input.press(kVK_Return)
+        Input.press(kVK_Escape)
+        try waitFor("Escape to close the area selector") { !stage.selectorIsOpen }
+        try expect(stage.savedFiles == files, "Return captured an area that is off the screen")
     }
 }

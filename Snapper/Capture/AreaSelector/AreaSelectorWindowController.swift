@@ -125,6 +125,12 @@ final class AreaSelectorWindowController {
     /// The area held open by Option, until it is captured or cancelled.
     private var area: AreaFrame?
     private var grab: Grab?
+    /// What Return captures while nothing is drawn.
+    private var lastArea: CGRect?
+    private var earlyReturnKey: EarlyReturnKey?
+    private var isTakingSnapshot = false
+    /// Return came while the snapshot was still being taken.
+    private var repeatsWhenReady = false
     private var displayBounds = CGRect.null
     private let completion: (AreaSelectionResult?) -> Void
     /// Screen contents captured before the overlays appear: drawn as the frozen
@@ -148,12 +154,16 @@ final class AreaSelectorWindowController {
         focusRestorer = FocusRestorer.captureCurrentFocus()
         frozenSnapshot = nil
         installKeyMonitor()
+        lastArea = LastArea.load()?.rect(on: LastArea.Screen.connected)
+        repeatsWhenReady = false
+        earlyReturnKey = lastArea == nil ? nil : EarlyReturnKey { [weak self] in self?.repeatLastArea() }
 
         guard freezeScreen || showMagnifier else {
             presentOverlays(showMagnifier: showMagnifier)
             return
         }
 
+        isTakingSnapshot = true
         // Snapshot first, present after: once Snapper activates, the user's
         // window is drawn in its inactive state, and that is what the frozen
         // frame would show.
@@ -164,8 +174,13 @@ final class AreaSelectorWindowController {
             // selector still works, just unfrozen and without a magnifier.
             let snapshots = try? await captureService.captureDisplaySnapshots()
             guard let self, !self.didFinish, !self.didClose else { return }
+            self.isTakingSnapshot = false
             self.frozenSnapshot = snapshots.flatMap { self.makeFrozenSnapshot(from: $0) }
-            self.presentOverlays(showMagnifier: showMagnifier)
+            if self.repeatsWhenReady {
+                self.repeatLastArea()
+            } else {
+                self.presentOverlays(showMagnifier: showMagnifier)
+            }
         }
     }
 
@@ -215,11 +230,13 @@ final class AreaSelectorWindowController {
             overlayViews.append(overlayView)
         }
 
+        updateSelectionAcrossOverlays()
         installMouseMonitor()
     }
 
     func close() {
         didClose = true
+        earlyReturnKey = nil
         if let localKeyMonitor {
             NSEvent.removeMonitor(localKeyMonitor)
             self.localKeyMonitor = nil
@@ -261,6 +278,10 @@ final class AreaSelectorWindowController {
                 }
                 return nil
             }
+            if event.type == .keyDown, [36, 76].contains(event.keyCode), self.area == nil, self.lastArea != nil {
+                if self.drag == nil, !event.isARepeat { self.repeatLastArea() }
+                return nil
+            }
             if event.type == .keyDown, self.area != nil {
                 return self.adjust(with: event) ? nil : event
             }
@@ -289,6 +310,16 @@ final class AreaSelectorWindowController {
         area = area?.dragged(grip, by: offset, within: displayBounds)
         updateSelectionAcrossOverlays()
         return true
+    }
+
+    private func repeatLastArea() {
+        guard let lastArea, !didFinish, drag == nil, area == nil else { return }
+        guard !isTakingSnapshot else {
+            repeatsWhenReady = true
+            return
+        }
+        UserDefaults.standard.set(true, forKey: Constants.Keys.hasRepeatedArea)
+        select(lastArea)
     }
 
     private func installMouseMonitor() {
@@ -347,7 +378,6 @@ final class AreaSelectorWindowController {
             if AreaFrame.isLargeEnough(completed.rect) {
                 // Drawing again while adjusting replaces the open area.
                 if area == nil, !event.modifierFlags.contains(.option) {
-                    clearSelectionAcrossOverlays()
                     select(completed.rect)
                     return true
                 }
@@ -372,6 +402,8 @@ final class AreaSelectorWindowController {
     }
 
     private func select(_ rect: CGRect) {
+        LastArea(rect, on: LastArea.Screen.connected)?.save()
+        overlayViews.forEach { $0.clear() }
         let frozenImage = freezeScreen ? frozenSnapshot?.image(for: rect, retinaScale: retinaScale) : nil
         finish(with: AreaSelectionResult(
             rect: rect,
@@ -448,9 +480,16 @@ final class AreaSelectorWindowController {
         }
     }
 
+    /// With nothing drawn, only the outline of the last area shows.
     private func clearSelectionAcrossOverlays() {
+        let explains = !UserDefaults.standard.bool(forKey: Constants.Keys.hasRepeatedArea)
         for overlayView in overlayViews {
             overlayView.setSelectionRect(nil, pixelSize: nil)
+            guard let lastArea, let screenFrame = overlayScreenFrames[ObjectIdentifier(overlayView)] else { continue }
+            overlayView.showLastArea(
+                lastArea.offsetBy(dx: -screenFrame.minX, dy: -screenFrame.minY),
+                hint: explains ? "Press Return to repeat this area" : nil
+            )
         }
     }
 
