@@ -51,12 +51,13 @@ final class Stage {
     }
 
     /// Opens the test page, or a page of text, and waits until it is in front.
-    func openPage(_ frame: CGRect, text: [String] = [], shadow: Bool = false) throws {
+    func openPage(_ frame: CGRect, text: [String] = [], shadow: Bool = false, hidesMenuBar: Bool = false) throws {
         let page = Process()
         page.executableURL = Bundle.main.executableURL
         page.arguments = ["page", "\(Int(frame.minX)),\(Int(frame.minY)),\(Int(frame.width)),\(Int(frame.height))"] + text
         page.environment = ProcessInfo.processInfo.environment.merging(["PILOT_KEYS": keysFile.path]) { $1 }
         if shadow { page.environment?["PAGE_SHADOW"] = "1" }
+        if hidesMenuBar { page.environment?["PAGE_HIDES_MENU_BAR"] = "1" }
         try page.run()
         pages.append(page)
         try waitFor("the test page to come to the front", timeout: 10) {

@@ -24,7 +24,7 @@ extension Journey {
 
         let screen = stage.screen
         try stage.snapper.start()
-        try stage.openPage(screen, text: lines)
+        try stage.openPage(screen, text: lines, hidesMenuBar: true)
 
         func copy(from start: CGPoint, to end: CGPoint, _ what: String) throws -> [String] {
             NSPasteboard.general.clearContents()

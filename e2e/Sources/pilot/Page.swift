@@ -20,8 +20,8 @@ enum Page {
         window.hasShadow = ProcessInfo.processInfo.environment["PAGE_SHADOW"] != nil
         window.colorSpace = .sRGB
         window.contentView = text.isEmpty ? PatternView() : text == [listArgument] ? RowList.view() : TextView(text)
-        // Text that covers the whole screen, like a slide show.
-        if !text.isEmpty, window.frame == NSScreen.screens[0].frame { app.presentationOptions = [.hideDock, .hideMenuBar] }
+        // Like a slide show. Snapper's menu can't be reached then.
+        if ProcessInfo.processInfo.environment["PAGE_HIDES_MENU_BAR"] != nil { app.presentationOptions = [.hideDock, .hideMenuBar] }
         window.makeKeyAndOrderFront(nil)
         app.activate(ignoringOtherApps: true)
         app.run()
