@@ -4,6 +4,7 @@ final class OCRCaptureController {
     private var areaSelectorController: AreaSelectorWindowController?
     private let captureService = ScreenCaptureService()
     private var observerTokens: [NSObjectProtocol] = []
+    private var reading: Task<Void, Never>?
 
     init() {
         let token = NotificationCenter.default.addObserver(
@@ -15,6 +16,10 @@ final class OCRCaptureController {
             self?.start(options: options)
         }
         observerTokens.append(token)
+        observerTokens.append(NotificationCenter.default.addObserver(forName: .cancelCapture, object: nil, queue: .main) { [weak self] _ in
+            self?.areaSelectorController?.dismiss()
+            self?.reading?.cancel()
+        })
     }
 
     deinit {
@@ -59,7 +64,7 @@ final class OCRCaptureController {
             // Convert on the main thread; the task below runs off it.
             let cgRect = CoordinateSpace.appKitToCG(rect)
 
-            Task {
+            self.reading = Task {
                 let image: CGImage
                 do {
                     if let frozenImage = selection.frozenImage {
@@ -71,9 +76,11 @@ final class OCRCaptureController {
                         )
                     }
                 } catch {
+                    let isCancelled = Task.isCancelled
                     await MainActor.run {
-                        NotificationCenter.default.post(name: .ocrCaptureDidFinish, object: nil)
+                        NotificationCenter.default.post(name: .ocrCaptureDidFinish, object: CaptureRequest.Outcome.failed(error))
                     }
+                    if isCancelled { return }
                     if let captureError = error as? CaptureError, captureError == .permissionDenied {
                         await MainActor.run {
                             PermissionChecker.promptForScreenRecordingInSettings()
@@ -96,7 +103,12 @@ final class OCRCaptureController {
 
                 let recognized = try? await TextRecognitionService.recognizeText(in: image)
 
+                let isCancelled = Task.isCancelled
                 await MainActor.run {
+                    guard !isCancelled else {
+                        NotificationCenter.default.post(name: .ocrCaptureDidFinish, object: nil)
+                        return
+                    }
                     let center = CGPoint(x: rect.midX, y: rect.midY)
                     let screen = NSScreen.screens.first { $0.frame.contains(center) }
                     switch RecognitionOutcome(
@@ -115,7 +127,8 @@ final class OCRCaptureController {
                             PasteboardHelper.showStatus("Couldn’t copy text", systemImage: "exclamationmark.triangle", on: screen)
                         }
                     }
-                    NotificationCenter.default.post(name: .ocrCaptureDidFinish, object: nil)
+                    let text = recognized?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    NotificationCenter.default.post(name: .ocrCaptureDidFinish, object: CaptureRequest.Outcome.text(text))
                 }
             }
         }

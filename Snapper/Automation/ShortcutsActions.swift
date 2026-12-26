@@ -1,6 +1,5 @@
 import AppIntents
-import AppKit
-import UniformTypeIdentifiers
+import CoreGraphics
 
 /// The Shortcuts app's actions. Their captures look and are kept like any other.
 struct CaptureAreaIntent: AppIntent {
@@ -70,8 +69,9 @@ struct CaptureTextIntent: AppIntent {
     }
 }
 
-enum AutomationError: Error, CustomLocalizedStringResourceConvertible {
+enum AutomationError: Error, Equatable, CustomLocalizedStringResourceConvertible {
     case needsScreenRecording, needsAccessibility, busy, nothingCaptured, noText
+    case failed(String)
 
     var localizedStringResource: LocalizedStringResource {
         switch self {
@@ -81,79 +81,48 @@ enum AutomationError: Error, CustomLocalizedStringResourceConvertible {
             "Allow Snapper in System Settings → Privacy & Security → Accessibility to scroll other apps."
         case .busy: "Snapper is already taking a capture."
         case .nothingCaptured: "Nothing was captured."
-        case .noText: "No text was copied."
+        case .noText: "No text was found."
+        case .failed(let reason): "\(reason)"
         }
     }
 }
 
 extension Automation {
-    /// Takes a capture and returns it once it is saved. Throws when it was
-    /// cancelled or failed, which stops the shortcut before it uses nothing.
+    /// The captured picture itself, in the format chosen in Settings. Throws
+    /// without one, which stops the shortcut before it goes on with nothing.
     func picture(_ mode: CaptureMode, seconds: Int? = nil) async throws -> IntentFile {
-        let appState = try await readyToCapture()
         if mode == .scroll, !PermissionChecker.isAccessibilityGranted(), !CGPreflightPostEventAccess() {
             throw AutomationError.needsAccessibility
         }
-        var recordID: UUID?
-        var saved: CaptureSavedInfo?
-        let watchers = [
-            notificationCenter.publisher(for: .captureCompleted).sink {
-                recordID = recordID ?? ($0.object as? CaptureCompletedInfo)?.recordID
-            },
-            notificationCenter.publisher(for: .captureSaved).sink {
-                guard let info = $0.object as? CaptureSavedInfo, info.recordID == recordID else { return }
-                saved = info
-            },
-        ]
-        defer { watchers.forEach { $0.cancel() } }
-
-        startCapture(mode, seconds: seconds)
-        // Every capture ends its reservation, and every completed one is
-        // followed by its save. Stopping the shortcut ends the wait too.
-        while appState.isCapturing || (recordID != nil && saved == nil) {
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        guard let saved else { throw AutomationError.nothingCaptured }
-        guard let file = await Task.detached(operation: { Self.file(for: saved) }).value else {
+        guard case .image(let result) = try check(await capture(mode, seconds: seconds)) else {
             throw AutomationError.nothingCaptured
         }
-        return file
+        let appState = await launched()
+        let format = appState.imageFormat, quality = appState.jpegQuality
+        // Its file can already have been moved, changed or replaced.
+        let data = await Task.detached(priority: .userInitiated) {
+            ImageUtils.encodedData(result.image, format: format, jpegQuality: quality, scale: result.scale)
+        }.value
+        guard let data else { throw AutomationError.nothingCaptured }
+        let name = QuickAccessCapture.saveName(for: result.timestamp)
+        return IntentFile(data: data, filename: "\(name).\(format.fileExtension)", type: format.contentType)
     }
 
     /// Copies text as the shortcut does and returns it too.
     func text() async throws -> String {
-        let appState = try await readyToCapture()
-        startCapture(.ocr)
-        // The text is copied in the same moment the capture ends, so a change
-        // seen before that is something else that was copied meanwhile.
-        var changeCount = pasteboard.changeCount
-        while appState.isCapturing {
-            changeCount = pasteboard.changeCount
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        guard pasteboard.changeCount != changeCount, let text = pasteboard.string(forType: .string) else {
+        guard case .text(let text) = try check(await capture(.ocr)), !text.isEmpty else {
             throw AutomationError.noText
         }
         return text
     }
 
-    private func readyToCapture() async throws -> AppState {
-        let appState = await launched()
-        guard isScreenCaptureGranted() else { throw AutomationError.needsScreenRecording }
-        guard !appState.isCapturing else { throw AutomationError.busy }
-        return appState
-    }
-
-    /// Passes on the bytes, not the path, which another app may not be
-    /// allowed to read and which can be moved before the next action runs.
-    private nonisolated static func file(for capture: CaptureSavedInfo) -> IntentFile? {
-        if let file = capture.file, let data = try? Data(contentsOf: file.url) {
-            return IntentFile(
-                data: data, filename: file.url.lastPathComponent, type: UTType(filenameExtension: file.url.pathExtension)
-            )
-        }
-        return ImageUtils.encodedData(capture.result.image, format: .png, scale: capture.result.scale).map {
-            IntentFile(data: $0, filename: "Snapper Screenshot.png", type: .png)
+    private func check(_ outcome: CaptureRequest.Outcome) throws -> CaptureRequest.Outcome {
+        switch outcome {
+        case .image, .text: return outcome
+        case .cancelled: throw AutomationError.nothingCaptured
+        case .busy: throw AutomationError.busy
+        case .failed(CaptureError.permissionDenied): throw AutomationError.needsScreenRecording
+        case .failed(let error): throw AutomationError.failed(error.localizedDescription)
         }
     }
 }

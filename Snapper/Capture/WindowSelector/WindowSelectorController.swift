@@ -179,6 +179,11 @@ final class WindowSelectorController {
         }
     }
 
+    /// Does what Escape does.
+    func dismiss() {
+        finish(with: nil)
+    }
+
     func close() {
         if let monitor = mouseMonitor {
             NSEvent.removeMonitor(monitor)

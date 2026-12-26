@@ -61,6 +61,17 @@ extension Journey {
         Input.move(to: away)
         try expectToClose(since: Date(), "Mouse gone until closed")
 
+        // A quick look counts too.
+        _ = try capture()
+        Input.pause(3)
+        let passed = snapper.thumbnails!
+        for step in 0...6 {
+            Input.move(to: CGPoint(x: passed.minX - 30 + CGFloat(step) * passed.width / 6, y: passed.midY))
+            Input.pause(0.02)
+        }
+        Input.move(to: away)
+        try expectToClose(since: Date(), "Mouse passed by until closed")
+
         _ = try capture()
         Input.pause(0.5)
         let strip = snapper.thumbnails!
@@ -77,7 +88,7 @@ extension Journey {
         Input.move(to: away)
         try expectToStay(8, "The thumbnail closed while a menu was open")
         Input.press(kVK_Escape)
-        try waitFor("the thumbnail to close", timeout: 12) { snapper.thumbnails == nil }
+        try expectToClose(since: Date(), "Menu gone until closed")
         stage.note("Pointing, dragging and an open menu all kept it")
 
         // Without a file, History's copy decides.

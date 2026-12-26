@@ -2,8 +2,9 @@ import AppKit
 import Carbon.HIToolbox
 
 extension Journey {
-    /// Catches: links that don't start Snapper, leave it in front, capture the
-    /// screen without a warning, interrupt a capture or accept extra words.
+    /// Catches: links that don't start Snapper, leave it in front, capture
+    /// without a person choosing, interrupt a capture, accept extra words or
+    /// can take over the Mac in a loop.
     static let automationLinks = Journey(
         name: "automation-links", title: "Open snapper:// links, good and bad",
         settings: ["windowCaptureIncludeShadow": false, "SUEnableAutomaticChecks": false]
@@ -20,13 +21,16 @@ extension Journey {
             AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, &value)
             return value as? Bool == true
         }
-        func waitForSelector(_ link: String) throws {
-            try waitFor("the selector from \(link)", timeout: 15) { covers() == 1 && isInFront() }
+        func waitForSelector(_ what: String) throws {
+            try waitFor("the selector from \(what)", timeout: 15) { covers() == 1 && isInFront() }
             Input.pause(0.3)
+        }
+        func waitForThePage() throws {
+            try waitFor("the page to get the keyboard back") { !isInFront() }
         }
         func waitUntilOver() throws {
             try waitFor("the capture to end") { covers() == 0 }
-            try waitFor("the page to get the keyboard back") { !isInFront() }
+            try waitForThePage()
         }
         /// Some things have to stay away, which takes a while to be sure of.
         func expectFor(_ seconds: Double, _ condition: () -> Bool, _ message: String) throws {
@@ -36,6 +40,8 @@ extension Journey {
                 Input.pause(0.05)
             }
         }
+        /// Longer than Snapper ignores capture links after one of them.
+        func waitForNextLink() { Input.pause(10.5) }
 
         // macOS learns about the links when Snapper first runs.
         try snapper.start()
@@ -52,57 +58,51 @@ extension Journey {
         try waitUntilOver()
         stage.note("A link started Snapper, captured an area and gave the keyboard back")
 
+        // A page in a loop. The keyboard shortcuts aren't held back.
         var earlier = stage.savedFiles
+        for _ in 0..<3 { try open("snapper://capture/area") }
+        try expectFor(2, { covers() == 0 }, "Links in a loop opened the selector again")
+        try waitForThePage()
+        Input.press(kVK_ANSI_4, [.maskCommand, .maskShift])
+        try waitForSelector("⌘⇧4")
+        stage.note("Links in a loop were ignored, and ⌘⇧4 worked")
+
+        for link in ["snapper://capture/window", "snapper://settings", "snapper://delete"] { try open(link) }
+        try expectFor(3, { covers() == 1 && snapper.find("Settings", role: kAXWindowRole) == nil }, "A link disturbed the open selector")
+        Input.press(kVK_Escape)
+        try waitUntilOver()
+        stage.note("Links were ignored while choosing an area")
+
+        let unknown = [
+            "snapper://capture/screen", "snapper://capture/timer?seconds=5",
+            "snapper://capture/area?saveDirectory=/tmp", "snapper://history/clear",
+        ]
+        for link in unknown {
+            let message = { snapper.windows.contains { $0.layer == Int(CGWindowLevelForKey(.statusWindow)) && $0.frame.height == 58 } }
+            try open(link)
+            try waitFor("a short message about \(link)") { message() }
+            try waitFor("the message to go") { covers() == 0 && !message() }
+        }
+        try expectFor(4, { covers() == 0 }, "An unknown link started a capture")
+        try waitForThePage()
+        try expect(stage.savedFiles == earlier, "A link captured something by itself")
+        stage.note("Unknown links, and any for the whole screen, only got a message")
+
+        waitForNextLink()
+        earlier = stage.savedFiles
         try open("snapper://capture/window")
         try waitForSelector("snapper://capture/window")
         Input.click(CGPoint(x: 300, y: 300))
         try stage.expectPage(Pixels(file: try stage.nextSavedFile(after: earlier))!, at: .zero, size: page.size, what: "The window")
         try waitUntilOver()
 
-        // A web page could open this one, so it must be seen coming.
-        earlier = stage.savedFiles
-        try open("snapper://capture/screen")
-        try waitFor("the countdown") { covers() == 1 }
-        let counting = Date()
-        try expectFor(2, { covers() == 1 && stage.savedFiles == earlier }, "The screen was captured without a countdown")
-        let whole = Pixels(file: try stage.nextSavedFile(after: earlier, timeout: 15))!
-        stage.time("Countdown to file", Date().timeIntervalSince(counting))
-        try expect(whole.width >= Int(screen.width) * stage.scale, "The screen's picture is only \(whole.width) px wide")
-        try waitUntilOver()
-
-        earlier = stage.savedFiles
-        try open("snapper://capture/timer?seconds=5")
-        try waitFor("the countdown") { covers() == 1 }
-        Input.press(kVK_Escape)
-        try waitFor("Escape to stop the countdown", timeout: 2) { covers() == 0 }
-        try expectFor(6, { covers() == 0 && stage.savedFiles == earlier }, "The cancelled countdown captured the screen")
-        stage.note("Escape stopped a countdown")
-
-        try open("snapper://capture/area")
-        try waitForSelector("snapper://capture/area")
-        for link in ["snapper://capture/screen", "snapper://settings", "snapper://delete"] { try open(link) }
-        try expectFor(4, { covers() == 1 && snapper.find("Settings", role: kAXWindowRole) == nil }, "A link disturbed the open selector")
-        Input.press(kVK_Escape)
-        try waitUntilOver()
-        try expect(stage.savedFiles == earlier, "A link captured something during another capture")
-        stage.note("Links were ignored while choosing an area")
-
-        for link in ["snapper://capture/screen?path=/tmp/taken.png", "snapper://capture/area?saveDirectory=/tmp", "snapper://history/clear"] {
-            let message = { snapper.windows.contains { $0.layer == Int(CGWindowLevelForKey(.statusWindow)) && $0.frame.height == 58 } }
-            try open(link)
-            try waitFor("a short message about \(link)") { message() }
-            try waitFor("the message to go") { covers() == 0 && !message() }
-        }
-        try expectFor(1, { covers() == 0 }, "An unknown link started a capture")
-        try expect(stage.savedFiles == earlier, "An unknown link captured something")
-        try expect(!FileManager.default.fileExists(atPath: "/tmp/taken.png"), "A link chose where to save")
-        stage.note("Unknown links only got a message")
-
+        waitForNextLink()
         try open("snapper://capture/scroll")
         try waitForSelector("snapper://capture/scroll")
         Input.press(kVK_Escape)
         try waitUntilOver()
 
+        waitForNextLink()
         try stage.openPage(CGRect(x: 100, y: 100, width: 800, height: 300), text: ["Lunch by the lake at noon"])
         NSPasteboard.general.clearContents()
         try open("snapper://capture/text")
@@ -116,6 +116,9 @@ extension Journey {
 
         try open("snapper://history")
         _ = try snapper.wait(for: "Capture History", role: kAXWindowRole)
+        try open("snapper://settings")
+        try expectFor(2, { snapper.find("Settings", role: kAXWindowRole) == nil }, "Two links in a row both opened a window")
+        Input.pause(3.5)
         try open("snapper://settings")
         _ = try snapper.wait(for: "Settings", role: kAXWindowRole)
     }
