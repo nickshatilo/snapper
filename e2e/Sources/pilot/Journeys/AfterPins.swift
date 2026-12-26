@@ -50,9 +50,11 @@ extension Journey {
             for y in stride(from: menu.maxY - 5, to: menu.minY, by: -5) {
                 var found: AXUIElement?
                 AXUIElementCopyElementAtPosition(app, Float(menu.midX), Float(y), &found)
-                guard let element = found.map(Element.init), element.role == kAXMenuItemRole, element.title == item else { continue }
+                guard let element = found.map(Element.init), element.role == kAXMenuItemRole, element.title == item,
+                      menu.contains(element.frame), element.frame.height > 0 else { continue }
                 stage.note("Found “\(item)” in the pin's menu by its label")
-                return Input.click(CGPoint(x: menu.midX.rounded(), y: y.rounded()))
+                // Not where it was found: the menu's edge answers for it too.
+                return element.click()
             }
             stage.note("“\(item)” in the pin's menu has no label to find, so clicking where it is")
             Input.click(CGPoint(x: menu.midX.rounded(), y: (menu.maxY - 17).rounded()))
