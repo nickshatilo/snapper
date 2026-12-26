@@ -57,6 +57,7 @@ final class MenuBarMenu: NSMenu {
         // in a status-item menu only fire while the menu is open, so showing
         // them would advertise shortcuts that don't work.
         addItem(makeItem("History", action: #selector(showHistory)))
+        addItem(UnlockPinsMenuItem())
 
         addItem(NSMenuItem.separator())
 

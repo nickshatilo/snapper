@@ -10,6 +10,9 @@ final class UpdateManager {
     private let updaterController: SPUStandardUpdaterController
 
     @ObservationIgnored
+    private var isStarted: Bool
+
+    @ObservationIgnored
     private var observerToken: NSObjectProtocol?
 
     @ObservationIgnored
@@ -27,6 +30,7 @@ final class UpdateManager {
             userDriverDelegate: nil
         )
         updaterController = controller
+        isStarted = startingUpdater
         automaticallyChecksForUpdates = controller.updater.automaticallyChecksForUpdates
         automaticallyDownloadsUpdates = controller.updater.automaticallyDownloadsUpdates
         allowsAutomaticUpdates = controller.updater.allowsAutomaticUpdates
@@ -51,7 +55,15 @@ final class UpdateManager {
         }
     }
 
+    func start() {
+        guard !isStarted else { return }
+        isStarted = true
+        updaterController.startUpdater()
+        refreshState()
+    }
+
     func checkForUpdates() {
+        start()
         updaterController.checkForUpdates(nil)
     }
 

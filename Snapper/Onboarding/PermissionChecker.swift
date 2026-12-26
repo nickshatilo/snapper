@@ -44,8 +44,34 @@ enum PermissionChecker {
         NSWorkspace.shared.open(url)
     }
 
+    /// Quits and opens Snapper again, which can be what a newly granted
+    /// Screen Recording permission needs. Quitting can take a while or be
+    /// cancelled, so nothing is started until it is certain. A second copy
+    /// would close itself while this one runs, so that then waits for it to end.
+    static func reopenSnapper() {
+        let token = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: nil
+        ) { _ in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = [
+                "-c", "while kill -0 \"$0\" 2>/dev/null; do sleep 0.1; done; open \"$1\"",
+                "\(ProcessInfo.processInfo.processIdentifier)", Bundle.main.bundlePath,
+            ]
+            try? process.run()
+        }
+        NSApp.terminate(nil)
+        // Only reached when quitting was cancelled.
+        NotificationCenter.default.removeObserver(token)
+    }
+
+    /// Setup says what is missing in its own window. Returns false when it
+    /// isn't there to do that.
+    @MainActor static var setupHandlesDeniedScreenRecording: (() -> Bool)?
+
     @MainActor
     static func promptForScreenRecordingInSettings() {
+        if setupHandlesDeniedScreenRecording?() == true { return }
         let now = Date()
         guard now.timeIntervalSince(lastScreenRecordingPromptAt) >= screenRecordingPromptCooldown else {
             return
