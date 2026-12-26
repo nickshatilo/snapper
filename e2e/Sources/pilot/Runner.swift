@@ -107,6 +107,7 @@ private final class Film {
     func stop() {
         guard process.isRunning else { return }
         process.interrupt()
-        process.waitUntilExit()
+        // On macOS 26 the recorder sometimes never stops by itself.
+        if !process.waitUntilExit(within: 10) { print("    The recorder had to be stopped; its video may be missing") }
     }
 }
