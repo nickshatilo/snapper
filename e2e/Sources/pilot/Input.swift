@@ -58,6 +58,14 @@ enum Input {
         }
     }
 
+    static func rightClick(_ point: CGPoint) {
+        move(to: point)
+        pause(0.05)
+        mouse(.rightMouseDown, point, button: .right)
+        pause(0.03)
+        mouse(.rightMouseUp, point, button: .right)
+    }
+
     /// Drags in steps, as a hand does; `hold` waits before letting go, which
     /// drops into other apps need. Returns when the button was released.
     @discardableResult
@@ -89,8 +97,8 @@ enum Input {
         pause(0.01)
     }
 
-    private static func mouse(_ type: CGEventType, _ point: CGPoint, clicks: Int = 1) {
-        let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+    private static func mouse(_ type: CGEventType, _ point: CGPoint, clicks: Int = 1, button: CGMouseButton = .left) {
+        let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button)
         event?.setIntegerValueField(.mouseEventClickState, value: Int64(clicks))
         event?.post(tap: .cghidEventTap)
     }

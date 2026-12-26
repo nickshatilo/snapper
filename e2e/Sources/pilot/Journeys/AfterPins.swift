@@ -1,0 +1,97 @@
+import AppKit
+
+/// Catches: a pin that shows the wrong pixels, won't move, forgets its place or
+/// picture when Snapper quits, or comes back after it was closed.
+extension Journey {
+    static let pins = Journey(name: "pins", title: "Pin a capture, move it, and restart Snapper") { stage in
+        let snapper = stage.snapper
+        let page = CGRect(x: 60, y: 80, width: 640, height: 560)
+        // On the page's grid, so its squares stay sharp at the pin's half size.
+        let area = CGRect(x: 100, y: 120, width: 400, height: 304)
+        let size = CGSize(width: 200, height: 152)
+        func pin() -> CGRect? {
+            snapper.windows.first { $0.layer == Int(CGWindowLevelForKey(.floatingWindow)) && $0.frame.size == size }?.frame
+        }
+        /// Clear of the window's rounded corners and its title bar.
+        func inside(_ frame: CGRect) -> CGRect { frame.insetBy(dx: 32, dy: 32) }
+
+        try snapper.start()
+        try stage.openPage(page)
+        try stage.captureArea(area)
+        Input.move(to: try stage.newestThumbnail())
+        try snapper.wait(for: "Pin", role: kAXButtonRole).click()
+        try waitFor("the pin") { pin() != nil }
+        let first = pin()!
+        stage.note("Pinned at \(first)")
+
+        // Not under the thumbnails or the Dock on the smallest screen.
+        let move = CGVector(dx: -150, dy: 130)
+        let grip = CGPoint(x: first.midX.rounded(), y: first.midY.rounded())
+        Input.drag(from: grip, to: CGPoint(x: grip.x + move.dx, y: grip.y + move.dy))
+        do {
+            try waitFor("the pin to move") {
+                guard let now = pin() else { return false }
+                return abs(now.minX - first.minX - move.dx) <= 3 && abs(now.minY - first.minY - move.dy) <= 3
+            }
+        } catch {
+            throw Failure("The pin didn't follow the mouse by \(move.dx), \(move.dy): it went from \(first) to \(pin().map { "\($0)" } ?? "nowhere")")
+        }
+        let placed = pin()!
+        stage.note("Dragged to \(placed)")
+
+        let before = try stage.screenPicture("pin-before")
+        let wrong = before.wrongCells(in: inside(placed), of: placed, scale: stage.scale, origin: CGPoint(x: area.minX - page.minX, y: area.minY - page.minY))
+        try expect(wrong == 0, "The pin doesn't show the capture: \(wrong) of its squares have the wrong colour")
+
+        // At once, as somebody shutting down does.
+        try expect(snapper.quit(), "Snapper didn't quit")
+        try snapper.start()
+        do { try waitFor("the pin to return", timeout: 10) { pin() != nil } } catch {
+            throw Failure("The pin didn't come back after a restart")
+        }
+        try expect(pin() == placed, "After a restart the pin is at \(pin()!), not where it was left, \(placed)")
+        let after = try stage.screenPicture("pin-after")
+        let changed = after.differences(from: before, in: inside(placed).scaled(by: stage.scale))
+        try expect(changed == 0, "\(changed) of the pin's pixels changed after a restart")
+        stage.note("The pin came back in the same place with the same pixels")
+
+        Input.rightClick(CGPoint(x: placed.midX.rounded(), y: placed.midY.rounded()))
+        try snapper.wait(for: "Close", role: kAXMenuItemRole).click()
+        try waitFor("the pin to close") { pin() == nil }
+        try expect(snapper.quit(), "Snapper didn't quit")
+        try snapper.start()
+        // Pins return while Snapper starts, before its menu bar icon is ready.
+        try expect(pin() == nil, "The closed pin came back after a restart")
+        stage.note("The closed pin stayed closed")
+    }
+}
+
+private extension Pixels {
+    /// How many squares of a page shown at half size have the wrong colour in
+    /// their middle. `frame` is where the picture is on the screen.
+    func wrongCells(in rect: CGRect, of frame: CGRect, scale: Int, origin: CGPoint) -> Int {
+        let half = Pattern.cell / 2
+        var wrong = 0
+        for y in stride(from: 0, to: Int(frame.height), by: half) {
+            for x in stride(from: 0, to: Int(frame.width), by: half) {
+                let middle = CGPoint(x: frame.minX + CGFloat(x + half / 2), y: frame.minY + CGFloat(y + half / 2))
+                guard rect.contains(middle) else { continue }
+                let column = (Int(origin.x) + x * 2) / Pattern.cell, row = (Int(origin.y) + y * 2) / Pattern.cell
+                if bits(x: Int(middle.x) * scale, y: Int(middle.y) * scale) != Pattern.bits(column: column, row: row) { wrong += 1 }
+            }
+        }
+        return wrong
+    }
+
+    func differences(from other: Pixels, in rect: CGRect) -> Int {
+        guard width == other.width, height == other.height else { return width * height }
+        var count = 0
+        for y in Int(rect.minY)..<Int(rect.maxY) {
+            for x in Int(rect.minX)..<Int(rect.maxX) {
+                let a = rgba(x: x, y: y), b = other.rgba(x: x, y: y)
+                if max(abs(a.r - b.r), abs(a.g - b.g), abs(a.b - b.b)) > 2 { count += 1 }
+            }
+        }
+        return count
+    }
+}

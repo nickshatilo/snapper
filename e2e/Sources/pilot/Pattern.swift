@@ -58,7 +58,10 @@ struct Pixels {
     }
 
     init?(file: URL) {
-        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+        // A PNG still being written can already open, with its end missing.
+        guard let data = try? Data(contentsOf: file),
+              file.pathExtension != "png" || data.suffix(8).starts(with: Data("IEND".utf8)),
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
         self.init(image)
     }

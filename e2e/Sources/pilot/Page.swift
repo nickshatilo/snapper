@@ -13,6 +13,8 @@ enum Page {
         )
         window.title = "Snapper test page"
         window.colorSpace = .sRGB
+        // A page on top of another must not darken the pixels around it.
+        window.hasShadow = false
         window.contentView = text.isEmpty ? PatternView() : TextView(text)
         window.makeKeyAndOrderFront(nil)
         app.activate(ignoringOtherApps: true)

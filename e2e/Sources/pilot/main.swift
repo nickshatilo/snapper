@@ -2,6 +2,7 @@ import AppKit
 
 setvbuf(stdout, nil, _IOLBF, 0)
 let journeys: [Journey] = [.areaCapture, .areaCaptureLive, .shortcuts]
+    + [.editAndSave, .dragOutSaved, .dragOutUnsaved, .twentyFiveCaptures, .pins]
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 switch arguments.first {
@@ -11,6 +12,8 @@ case "page" where arguments.count >= 2:
         frame: CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3]),
         text: Array(arguments.dropFirst(2))
     )
+case "drop" where arguments.count == 2:
+    DropTarget.run(folder: URL(fileURLWithPath: arguments[1]))
 case "list":
     for journey in journeys { print("\(journey.name)\t\(journey.title)") }
 case "run":

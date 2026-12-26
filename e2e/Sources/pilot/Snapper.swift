@@ -84,11 +84,12 @@ final class Snapper {
 
     /// The first element, in any window or the menu bar, that matches.
     func find(_ label: String, role: String? = nil) -> Element? {
+        find { (role == nil || $0.role == role) && [$0.title, $0.label, $0.value].contains(label) }
+    }
+
+    func find(where matches: (Element) -> Bool) -> Element? {
         guard let pid = process?.processIdentifier else { return nil }
         let app = Element(AXUIElementCreateApplication(pid))
-        let matches = { (element: Element) in
-            (role == nil || element.role == role) && [element.title, element.label, element.value].contains(label)
-        }
         return app.first(where: matches) ?? app.menuBarIcon?.first(where: matches)
     }
 
@@ -130,6 +131,8 @@ struct Element {
     }
 
     var role: String { read(kAXRoleAttribute) ?? "" }
+    var subrole: String { read(kAXSubroleAttribute) ?? "" }
+    var isEnabled: Bool { read(kAXEnabledAttribute) ?? false }
     var title: String { read(kAXTitleAttribute) ?? "" }
     var label: String { read(kAXDescriptionAttribute) ?? "" }
     var value: String { read(kAXValueAttribute) ?? "" }
