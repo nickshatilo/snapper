@@ -15,10 +15,13 @@ final class HotkeyTests: XCTestCase {
             entry(kVK_ANSI_3, cmdKey | shiftKey, enabled: true),
             entry(kVK_ANSI_4, cmdKey | shiftKey, enabled: false),
             entry(kVK_ANSI_5, cmdKey | shiftKey | controlKey, enabled: true),
+            entry(kVK_ANSI_R, controlKey | kEventKeyModifierFnMask, enabled: true),
+            entry(kVK_F2, controlKey | kEventKeyModifierFnMask, enabled: true),
         ])
         XCTAssertEqual(taken, [
             HotkeyBinding(keyCode: kVK_ANSI_3, modifiers: [.maskCommand, .maskShift]),
             HotkeyBinding(keyCode: kVK_ANSI_5, modifiers: [.maskCommand, .maskShift, .maskControl]),
+            HotkeyBinding(keyCode: kVK_F2, modifiers: [.maskControl]),
         ])
     }
 

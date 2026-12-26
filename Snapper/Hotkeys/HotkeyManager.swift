@@ -8,6 +8,8 @@ final class HotkeyManager {
     private var carbonHandlerRef: EventHandlerRef?
     private var carbonHotKeyRefs: [UInt32: EventHotKeyRef] = [:]
     private var carbonHotkeyActionsByID: [UInt32: HotkeyAction] = [:]
+    /// Shortcuts another app holds too, which Carbon may never deliver here.
+    private var contestedActions: Set<HotkeyAction> = []
     private var fallbackGlobalMonitor: Any?
     private var fallbackLocalMonitor: Any?
     private var observers: [(center: NotificationCenter, token: NSObjectProtocol)] = []
@@ -34,12 +36,14 @@ final class HotkeyManager {
 
     /// An installed tap with no capture bindings cannot replace the menu.
     /// Without a tap, count only the shortcuts Carbon actually registered and
-    /// macOS doesn't take first.
+    /// neither macOS nor another app takes first.
     var hasActiveGlobalHotkeys: Bool {
         if let eventTap {
             return eventTap.isEnabled && Self.hasCaptureShortcut(bindings.keys)
         }
-        return Self.hasCaptureShortcut(carbonHotkeyActionsByID.values.filter { !isTakenBySystem($0) })
+        return Self.hasCaptureShortcut(carbonHotkeyActionsByID.values.filter {
+            !isTakenBySystem($0) && !contestedActions.contains($0)
+        })
     }
 
     static func hasCaptureShortcut(_ actions: some Sequence<HotkeyAction>) -> Bool {
@@ -121,6 +125,8 @@ final class HotkeyManager {
 
     /// Called from the main thread and the event tap's.
     private func press(_ action: HotkeyAction) {
+        // Timed here: presses can pile up while the main thread is busy.
+        let now = Date()
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             // While a shortcut is being recorded, hand bound combos to the
@@ -131,7 +137,6 @@ final class HotkeyManager {
                 }
                 return
             }
-            let now = Date()
             if let last = self.lastDispatched,
                last.action == action,
                now.timeIntervalSince(last.at) < 0.25 {
@@ -161,7 +166,8 @@ final class HotkeyManager {
     /// Carbon costs other apps nothing, but macOS's own shortcuts win over it
     /// and it can refuse a combination.
     private var needsEventTap: Bool {
-        carbonHotKeyRefs.count < bindings.count || bindings.keys.contains(where: isTakenBySystem)
+        carbonHotKeyRefs.count < bindings.count || !contestedActions.isEmpty
+            || bindings.keys.contains(where: isTakenBySystem)
     }
 
     private func updateEventTap() {
@@ -265,6 +271,10 @@ final class HotkeyManager {
                   let modifiers = entry[kHISymbolicHotKeyModifiers as String] as? Int else {
                 return nil
             }
+            // F keys and arrows always carry the Fn bit. On any other key it
+            // means Fn is held, which a Snapper shortcut never asks for.
+            let alwaysHasFn = keyCode >= kVK_F5 || [kVK_F17, kVK_F18, kVK_F19, kVK_F20].contains(keyCode)
+            guard alwaysHasFn || modifiers & kEventKeyModifierFnMask == 0 else { return nil }
             return HotkeyBinding(keyCode: keyCode, modifiers: cgEventFlags(fromCarbon: modifiers))
         })
     }
@@ -310,14 +320,24 @@ final class HotkeyManager {
         for (action, binding) in bindings.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
             var hotKeyRef: EventHotKeyRef?
             let hotKeyID = EventHotKeyID(signature: carbonSignature, id: nextID)
-            let status = RegisterEventHotKey(
-                UInt32(binding.keyCode),
-                carbonModifiers(from: binding.modifiers),
-                hotKeyID,
-                GetEventDispatcherTarget(),
-                0,
-                &hotKeyRef
-            )
+            func register(_ options: OptionBits) -> OSStatus {
+                RegisterEventHotKey(
+                    UInt32(binding.keyCode),
+                    carbonModifiers(from: binding.modifiers),
+                    hotKeyID,
+                    GetEventDispatcherTarget(),
+                    options,
+                    &hotKeyRef
+                )
+            }
+            // A shared registration succeeds even when another app owns the
+            // keys and Snapper would never hear them. Only an exclusive one
+            // says so.
+            var status = register(OptionBits(kEventHotKeyExclusive))
+            if status != noErr {
+                contestedActions.insert(action)
+                status = register(0)
+            }
 
             if status == noErr, let hotKeyRef {
                 carbonHotKeyRefs[nextID] = hotKeyRef
@@ -344,6 +364,7 @@ final class HotkeyManager {
         }
         carbonHotKeyRefs.removeAll()
         carbonHotkeyActionsByID.removeAll()
+        contestedActions.removeAll()
     }
 
     private func unregisterCarbonHotkeys() {
