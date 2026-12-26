@@ -143,7 +143,7 @@ jobs:
 
           xcodebuild build \
             -scheme Snapper \
-            -destination 'platform=macOS' \
+            -destination 'generic/platform=macOS' \
             -configuration Release \
             -derivedDataPath "$RUNNER_TEMP/build" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm" \

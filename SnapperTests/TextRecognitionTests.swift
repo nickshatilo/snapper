@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import XCTest
 @testable import Snapper
 
@@ -141,5 +141,46 @@ final class TextRecognitionTests: XCTestCase {
             TextRecognitionService.composeText(from: [block("user@example.com", x: 0, y: 0)]),
             "user@example.com"
         )
+    }
+
+    // MARK: - Large images
+
+    func testTilesCoverTheImageOnceAndFitTheirMargins() {
+        for (width, height) in [(900, 600), (2560, 1440), (3456, 2234), (6016, 3384), (1600, 20_000)] {
+            let cores = TextRecognitionService.tileCores(width: width, height: height)
+            XCTAssertEqual(cores.reduce(0) { $0 + $1.width * $1.height }, CGFloat(width * height))
+            XCTAssertEqual(cores.reduce(CGRect.null) { $0.union($1) }, CGRect(x: 0, y: 0, width: width, height: height))
+            for (index, core) in cores.enumerated() {
+                XCTAssertFalse(cores[(index + 1)...].contains { $0.intersection(core).width * $0.intersection(core).height > 0 })
+            }
+        }
+        XCTAssertEqual(TextRecognitionService.tileCores(width: 2000, height: 2000).count, 1)
+    }
+
+    /// Vision finds nothing when it reads this image whole.
+    func testTextOnAMostlyEmptyRetinaScreenIsFound() async throws {
+        let size = CGSize(width: 3456, height: 2234)
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.setFillColor(.white)
+        context.fill(CGRect(origin: .zero, size: size))
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        for row in 0..<20 {
+            ("Contact person\(row)@example.com today" as NSString).draw(
+                at: CGPoint(x: 60, y: 2174 - row * 40),
+                withAttributes: [.font: NSFont.systemFont(ofSize: 26), .foregroundColor: NSColor.black]
+            )
+        }
+        NSGraphicsContext.current = nil
+
+        let blocks = try await TextRecognitionService.recognizeTextBlocks(in: XCTUnwrap(context.makeImage()))
+
+        let emails = blocks.filter { $0.text.contains("@example.com") }
+        XCTAssertEqual(emails.count, 20)
+        XCTAssertTrue(emails.allSatisfy { $0.imageRect.minX > 100 && $0.imageRect.maxX < 700 })
+        let first = try XCTUnwrap(emails.first { $0.text.contains("person0@") })
+        XCTAssertEqual(first.imageRect.midY, 2190, accuracy: 12)
     }
 }

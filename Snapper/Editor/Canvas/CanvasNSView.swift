@@ -276,17 +276,15 @@ final class CanvasNSView: NSView, NSTextFieldDelegate {
         context.clip(to: imageRect)
         context.draw(canvasState.baseImage, in: imageRect)
         if duplicatePreview.isEmpty {
-            for annotation in canvasState.renderOrder where shouldRender(annotation) {
-                annotation.render(in: context)
-            }
+            SpotlightAnnotation.render(canvasState.renderOrder.filter(shouldRender), in: context)
         } else {
             // A dragged blur/pixelation samples the original image. Never let
             // that preview reveal content underneath an existing solid cover.
             let combined = canvasState.annotations + duplicatePreview
             for cover in [false, true] {
-                for annotation in combined where (annotation.type == .cover) == cover && shouldRender(annotation) {
-                    annotation.render(in: context)
-                }
+                SpotlightAnnotation.render(
+                    combined.filter { ($0.type == .cover) == cover && shouldRender($0) }, in: context
+                )
             }
         }
         context.restoreGState()

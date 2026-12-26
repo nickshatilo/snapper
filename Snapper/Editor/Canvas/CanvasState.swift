@@ -371,9 +371,7 @@ final class CanvasState {
         context.draw(baseImage, in: imageBounds)
 
         // Crop is applied as final output bounds, not rendered as overlay pixels.
-        for annotation in renderOrder where annotation.isVisible && !(annotation is CropAnnotation) {
-            annotation.render(in: context)
-        }
+        SpotlightAnnotation.render(renderOrder.filter { $0.isVisible && !($0 is CropAnnotation) }, in: context)
         context.restoreGState()
 
         return context.makeImage()
