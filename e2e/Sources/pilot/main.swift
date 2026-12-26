@@ -1,0 +1,26 @@
+import AppKit
+
+setvbuf(stdout, nil, _IOLBF, 0)
+let journeys: [Journey] = [.areaCapture, .areaCaptureLive, .shortcuts]
+
+let arguments = Array(CommandLine.arguments.dropFirst())
+switch arguments.first {
+case "page" where arguments.count >= 2:
+    let numbers = arguments[1].split(separator: ",").compactMap { Double($0) }
+    Page.run(
+        frame: CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3]),
+        text: Array(arguments.dropFirst(2))
+    )
+case "list":
+    for journey in journeys { print("\(journey.name)\t\(journey.title)") }
+case "run":
+    exit(Runner.run(Array(arguments.dropFirst())))
+default:
+    print("""
+    Checks Snapper on a real desktop, with the real mouse and keyboard.
+
+      pilot list
+      pilot run [journey…] [--app /Applications/Snapper.app] [--out folder]
+    """)
+    exit(64)
+}

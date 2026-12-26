@@ -1,0 +1,122 @@
+name: E2E
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: &unrelated
+      - 'website/**'
+      - 'docs/**'
+      - 'README.md'
+      - 'LICENSE'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - '.github/workflows/website.yml'
+  pull_request:
+    branches: [main]
+    paths-ignore: *unrelated
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # The app as people get it: a signed Release build for both kinds of Mac.
+  # Never upload a signed Debug build. Other software could attach to it and
+  # use the permissions people gave Snapper.
+  candidate:
+    # Builds for both kinds of Mac wherever it runs. GitHub's Apple silicon Macs
+    # are often busy, and Intel journeys shouldn't wait for one.
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import Apple signing certificate
+        id: signing
+        env:
+          CERTIFICATE_P12: ${{ secrets.CERTIFICATE_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.CERTIFICATE_PASSWORD }}
+        run: |
+          # Forks have no certificate. They get an unsigned-for-distribution
+          # build, which the journeys can still use.
+          if [ -z "$CERTIFICATE_P12" ]; then
+            echo "identity=-" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          PASSWORD="$(openssl rand -base64 32)"
+          security create-keychain -p "$PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$PASSWORD" "$KEYCHAIN"
+          echo "$CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -P "$CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          rm "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -k "$PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN"
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -n1)"
+          test -n "$IDENTITY"
+          echo "identity=$IDENTITY" >> "$GITHUB_OUTPUT"
+      - name: Build the app and the pilot
+        env:
+          IDENTITY: ${{ steps.signing.outputs.identity }}
+        run: |
+          # The two builds don't depend on each other.
+          swift build --package-path e2e -c release --arch arm64 --arch x86_64 > "$RUNNER_TEMP/pilot.log" 2>&1 &
+          PILOT=$!
+          # Homebrew compiles XcodeGen from source on Intel, which takes 6 minutes.
+          curl -fsSL "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip" -o "$RUNNER_TEMP/xcodegen.zip"
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          ditto -x -k "$RUNNER_TEMP/xcodegen.zip" "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/xcodegen/bin/xcodegen" generate --quiet
+          FLAGS=(CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=$IDENTITY" CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO)
+          # Without a team, the hardened runtime refuses to load Sparkle.
+          [ "$IDENTITY" != "-" ] || FLAGS+=(DEVELOPMENT_TEAM= ENABLE_HARDENED_RUNTIME=NO)
+          xcodebuild build -quiet -scheme Snapper -destination 'generic/platform=macOS' -configuration Release \
+            -derivedDataPath "$RUNNER_TEMP/build" "${FLAGS[@]}"
+          wait "$PILOT" || { cat "$RUNNER_TEMP/pilot.log"; exit 1; }
+          APP="$RUNNER_TEMP/build/Build/Products/Release/Snapper.app"
+          codesign --verify --deep --strict "$APP"
+          lipo "$APP/Contents/MacOS/Snapper" -verify_arch arm64 x86_64
+          if codesign -d --entitlements - --xml "$APP" 2>/dev/null | grep -q get-task-allow; then
+            echo "This build lets other software attach to it; not uploading it." >&2
+            exit 1
+          fi
+          mkdir candidate
+          ditto -c -k --keepParent "$APP" candidate/Snapper.zip
+          cp "$(swift build --package-path e2e -c release --arch arm64 --arch x86_64 --show-bin-path)/pilot" candidate/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate
+          path: candidate
+          retention-days: 3
+
+  journeys:
+    needs: candidate
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate
+          path: candidate
+      - name: Install Snapper
+        run: |
+          ditto -x -k candidate/Snapper.zip /Applications
+          e2e/ci/grant-permissions.sh /Applications/Snapper.app
+      - name: Run the journeys
+        run: |
+          chmod +x candidate/pilot
+          candidate/pilot run --out results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-${{ matrix.runner }}
+          path: results
+          retention-days: 7
