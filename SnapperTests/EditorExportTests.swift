@@ -243,7 +243,6 @@ final class EditorExportTests: XCTestCase {
     }
 
     @MainActor
-    @MainActor
     func testEverySaveWritesTheFormatInItsName() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("EditorExportTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -259,6 +258,7 @@ final class EditorExportTests: XCTestCase {
         }
     }
 
+    @MainActor
     func testSaveAsksOnceAnotherFileTookItsPlace() throws {
         var asked = 0
         try withFolder(choose: { _ in asked += 1; return nil }) { folder in
