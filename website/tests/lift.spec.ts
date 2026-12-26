@@ -112,7 +112,7 @@ test("Mac app tour switches screenshots without moving the page", async ({ page,
   const image = tour.locator("img:visible");
   const start = await tour.boundingBox();
   for (const [title, file] of [
-    ["Mark up", "markup"], ["Spotlight", "spotlight"], ["Copy text", "text"], ["History", "history"],
+    ["Mark up", "markup"], ["Crop", "crop"], ["Find it again", "history"],
   ]) {
     const radio = tour.getByRole("radio", { name: title });
     if (hasTouch) await radio.tap();
@@ -151,7 +151,7 @@ test("shortcut previews fit the viewport, switch and dismiss", async ({ page, ha
 test("enlarging a capture keeps the selected feature and restores keyboard focus", async ({ page, hasTouch }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.getByRole("link", { name: "Features" }).click();
-  const history = page.getByRole("radio", { name: "History" });
+  const history = page.getByRole("radio", { name: "Find it again" });
   await history.check();
   const shot = page.locator("#tools a:visible");
   if (hasTouch) await shot.tap();
@@ -305,4 +305,21 @@ test("shutter sound is opt-in and resets on reload", async ({ page }) => {
   await expect(page.locator(".result")).toBeVisible();
   await page.reload();
   await expect(sound).toHaveAttribute("aria-pressed", "false");
+});
+
+test("private details cover, uncover and stay instant from the keyboard", async ({ page, hasTouch }) => {
+  const section = page.locator("#private");
+  const button = section.getByRole("button");
+  const covers = () => section.locator(".private").evaluateAll(all =>
+    all.map(el => getComputedStyle(el, "::after").clipPath));
+  await button.scrollIntoViewIfNeeded();
+  expect(new Set(await covers())).toEqual(new Set(["inset(0px 100% 0px 0px)"]));
+  if (hasTouch) await button.tap();
+  else await button.click();
+  await expect(button).toHaveAttribute("aria-pressed", "true");
+  await expect(section.getByRole("status")).toContainText("Covered");
+  await expect.poll(covers).toEqual(Array(3).fill("inset(0px)"));
+  await button.press("Enter");
+  await expect(button).toHaveText("Cover 3 details");
+  expect(new Set(await covers())).toEqual(new Set(["inset(0px 100% 0px 0px)"]));
 });

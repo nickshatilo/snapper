@@ -3,24 +3,18 @@ const features = [
   {
     id: "markup", title: "Mark up",
     description: "Draw a curved arrow, add a label, or number the steps in a walkthrough.",
-    alt: "The annotation editor with a white arrow pointing to a lakeside cabin labeled “Meet here”.",
+    alt: "The editor with a white arrow pointing to a lakeside cabin labeled “Meet here”.",
     icon: "M4 20Q4 6 20 6M14 2l6 4-4 6",
   },
   {
-    id: "spotlight", title: "Spotlight",
-    description: "Draw a box around a button to keep it bright and dim everything else.",
-    alt: "Spotlight dims the Snapper homepage around the Download for Mac button.",
-    icon: "M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0",
+    id: "crop", title: "Crop",
+    description: "Drag a corner to trim the edges, or drag inside the frame to move it. Press Return to apply.",
+    alt: "Crop handles around a mountain peak with the surrounding sky dimmed.",
+    icon: "M6 2v14q0 2 2 2h14M2 6h14q2 0 2 2v14",
   },
   {
-    id: "text", title: "Copy text",
-    description: "Drag over words in a screenshot and press ⌘C. Your Mac recognizes the text locally.",
-    alt: "The editor detects 31 text regions and highlights the words on the Snapper homepage.",
-    icon: "M4 8V4h16v4M12 4v16m-4 0h8",
-  },
-  {
-    id: "history", title: "History",
-    description: "Search by app, filename, or words in the image. Filter by capture mode to narrow it down.",
+    id: "history", title: "Find it again",
+    description: "Search by filename or by the words in the image. Filter by capture mode to narrow it down.",
     alt: "Capture History with a search field, capture filter, and six previews in a grid.",
     icon: "M3 5v5h5M3 10a9 9 0 1 1 1 7M12 7v5l3 2",
   },
@@ -96,7 +90,7 @@ const features = [
   fieldset {
     display: grid;
     grid-template-columns: minmax(280px, 32%) 1fr;
-    grid-template-rows: repeat(4, auto);
+    grid-template-rows: repeat(3, auto);
     column-gap: 6%;
     min-width: 0;
     padding: 0;
@@ -181,7 +175,7 @@ const features = [
     }
   }
   @media (max-width: 900px) {
-    fieldset { grid-template: auto auto auto / repeat(4, 1fr); gap: 8px; }
+    fieldset { grid-template: auto auto auto / repeat(3, 1fr); gap: 8px; }
     label { display: contents; }
     .title { grid-column: auto; justify-content: center; padding: 0; font-size: 16px; border: 0; border-radius: 12px; }
     label:has(:checked) .title { background: var(--active); color: var(--active-ink); }
@@ -190,8 +184,7 @@ const features = [
     a { grid-area: 3 / 1 / auto / -1; }
   }
   @media (max-width: 560px) {
-    fieldset { grid-template-columns: 1fr 1fr; }
-    .description { grid-row: 3; }
-    a { grid-row: 4; }
+    .title { gap: 6px; font-size: 14px; }
+    .title svg { width: 18px; }
   }
 </style>
