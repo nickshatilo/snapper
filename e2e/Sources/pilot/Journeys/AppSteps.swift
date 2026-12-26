@@ -57,13 +57,15 @@ extension Stage {
         _ = try snapper.wait(for: "Annotation Editor", role: kAXWindowRole)
         let clipboard = NSPasteboard.general.changeCount
         try snapper.wait(for: "Copy image", role: kAXButtonRole).click()
-        try waitFor("the editor to copy the picture") { NSPasteboard.general.changeCount != clipboard }
-        let data = NSPasteboard.general.data(forType: .png)
-        let source = data.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
-        guard let copied = source.flatMap({ CGImageSourceCreateImageAtIndex($0, 0, nil) }).flatMap(Pixels.init) else {
-            throw Failure("The editor copied no picture")
+        // Copying empties the clipboard first, which already counts as a change.
+        var copied: Pixels?
+        try waitFor("the editor to copy the picture") {
+            guard NSPasteboard.general.changeCount != clipboard, let data = NSPasteboard.general.data(forType: .png),
+                  let source = CGImageSourceCreateWithData(data as CFData, nil) else { return false }
+            copied = CGImageSourceCreateImageAtIndex(source, 0, nil).flatMap(Pixels.init)
+            return copied != nil
         }
-        return copied
+        return copied!
     }
 }
 

@@ -36,7 +36,9 @@ private extension Stage {
         Input.drag(from: CGPoint(x: page.minX + 4, y: page.minY + 4), to: CGPoint(x: page.maxX - 60, y: page.maxY - 4))
 
         // The first recognition after a start loads its models.
-        try waitFor("something to be copied", timeout: 30) { NSPasteboard.general.changeCount != clipboard }
+        try waitFor("something to be copied", timeout: 30) {
+            NSPasteboard.general.changeCount != clipboard && NSPasteboard.general.string(forType: .string) != nil
+        }
         let copied = NSPasteboard.general.string(forType: .string) ?? ""
         try expect(isRight(copied), "From \(what), Snapper copied “\(copied)”")
         note("From \(what): “\(copied.prefix(60))”")
