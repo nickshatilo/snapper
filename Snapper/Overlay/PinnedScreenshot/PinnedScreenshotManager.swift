@@ -7,6 +7,9 @@ final class PinnedScreenshotManager {
     private var persistWorkItem: DispatchWorkItem?
     /// The pending save is the first one for a newly pinned image.
     private var isNewPinSavePending = false
+    /// An image couldn't be written, e.g. to a full disk. The pin may be the
+    /// only copy, so every later save and the one at quit try again.
+    private var hasUnwrittenImage = false
     private let defaults: UserDefaults
     private let pinsDirectory: URL
     private var unrestored: [UUID: [String: Any]] = [:]
@@ -122,7 +125,7 @@ final class PinnedScreenshotManager {
 
     /// Writes any pending pin state immediately (e.g. at quit).
     func flushPendingPersist() {
-        guard persistWorkItem != nil else { return }
+        guard persistWorkItem != nil || hasUnwrittenImage else { return }
         persistState()
     }
 
@@ -144,6 +147,7 @@ final class PinnedScreenshotManager {
         persistWorkItem?.cancel()
         persistWorkItem = nil
         isNewPinSavePending = false
+        hasUnwrittenImage = false
         var states = Array(unrestored.values)
         try? FileManager.default.createDirectory(at: pinsDirectory, withIntermediateDirectories: true)
         for (id, panel) in panels {
@@ -152,6 +156,7 @@ final class PinnedScreenshotManager {
                 // A failed encode must not leave a partial file that blocks a retry.
                 if !ImageUtils.save(panel.sourceImage, to: imageURL, format: .png, scale: panel.sourceScale) {
                     try? FileManager.default.removeItem(at: imageURL)
+                    hasUnwrittenImage = true
                 }
             }
             let state: [String: Any] = [
