@@ -100,6 +100,9 @@ private final class Film {
         process.arguments = ["-v", "-x", url.path]
         // Reading from the terminal would stop it at once.
         process.standardInput = Pipe()
+        // On macOS 26 the recorder can get stuck, and Snapper's own captures
+        // then take seconds. Pictures of failures have to do there.
+        guard ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 26 else { return }
         try? process.run()
         Input.pause(1)
     }

@@ -149,6 +149,7 @@ extension Journey {
             // from Accessibility; VoiceOver has an Unlock action instead.
             Input.pause(0.3)
             guard let frame = pin()?.frame else { throw Failure("The pin is gone") }
+            _ = try? Shell.run("/usr/sbin/screencapture", ["-x", stage.folder.appendingPathComponent("lock-button.png").path])
             Hand.click(CGPoint(x: frame.maxX - 22, y: frame.minY + 22), .maskCommand)
         }
         Input.pause(0.3)
