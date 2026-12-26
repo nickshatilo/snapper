@@ -212,7 +212,7 @@ final class AreaSelectorWindowController {
         // Delay activation until the current event cycle finishes (for menu-triggered captures).
         DispatchQueue.main.async { [weak self] in
             guard let self, !self.didFinish, !self.didClose else { return }
-            NSApp.activate(ignoringOtherApps: true)
+            self.focusRestorer?.takeFocus()
         }
 
         for screen in screens {

@@ -34,47 +34,65 @@ extension Stage {
         try waitFor("the area selector to close") { !self.selectorIsOpen }
     }
 
-    /// Presses Escape before the selector shows, which has to cancel it and
-    /// leave the keyboard to the page at once.
-    func cancelWhileFreezing() throws {
-        var missed = 0
-        for _ in 1...5 {
+    /// Presses Escape while the screen freezes and just as the selector shows.
+    /// Either has to cancel it and leave the keyboard to the page.
+    func cancelWhileOpening() throws {
+        var caughtFreezing = 0, missed = 0
+        for attempt in 1...8 {
             let before = keysOnPage.count
+            var keys: ArraySlice<Int> { keysOnPage.dropFirst(before) }
             Input.press(kVK_ANSI_4, [.maskCommand, .maskShift])
-            let wasFreezing = !selectorIsOpen
+            // Snapper has asked for the keyboard by then but may not have it yet.
+            if attempt % 2 == 0 { try waitFor("the area selector") { self.selectorIsOpen } }
+            let wasOpen = selectorIsOpen
             Input.press(kVK_Escape)
             let escaped = Date()
-            guard wasFreezing else {
-                try waitFor("Escape to close the area selector") { !self.selectorIsOpen }
-                Input.pause(0.5)
-                continue
-            }
+            Input.pause(0.1)
 
-            // Snapper gives the keys back after 1.5 s by itself, which is too late here.
-            while Date().timeIntervalSince(escaped) < 1, !keysOnPage.dropFirst(before).contains(kVK_Return) {
-                Input.press(kVK_Return)
-                Input.pause(0.1)
-            }
-            let arrived = Date().timeIntervalSince(escaped)
-            let keys = keysOnPage.dropFirst(before)
             if keys.contains(kVK_Escape) {
                 missed += 1
-                note("Escape went to the page")
-                _ = try? waitFor("the area selector", timeout: 3) { self.selectorIsOpen }
+                note("Escape \(attempt) went to the page")
+                try waitFor("the area selector") { self.selectorIsOpen }
+                Input.pause(0.3)
                 Input.press(kVK_Escape)
                 try waitFor("Escape to close the area selector") { !self.selectorIsOpen }
                 Input.pause(0.5)
                 continue
             }
-            try expect(keys.contains(kVK_Return), "Return didn't reach the page within a second of Escape")
-            while Date().timeIntervalSince(escaped) < 2 {
+
+            // Snapper gives held keys back after 1.5 s by itself, which is too late here.
+            while Date().timeIntervalSince(escaped) < 1, !keys.contains(kVK_Return) {
+                Input.press(kVK_Return)
+                Input.pause(0.1)
+            }
+            let arrived = Date().timeIntervalSince(escaped)
+            try expect(
+                keys.contains(kVK_Return),
+                "After Escape \(attempt), \(wasOpen ? "with the selector open" : "while freezing"), "
+                    + "Return didn't reach the page within a second. \(appWithKeyboard) has the keyboard"
+            )
+            time("Escape \(attempt) \(wasOpen ? "as the selector showed" : "while freezing") to Return on the page", arrived)
+            if !wasOpen { caughtFreezing += 1 }
+            while Date().timeIntervalSince(escaped) < 1.5 {
                 try expect(!selectorIsOpen, "The area selector opened after Escape")
                 Input.pause(0.02)
             }
-            return time("Escape while freezing to Return on the page", arrived)
         }
-        try expect(missed == 0, "Escape went to the page \(missed) times while the screen was freezing")
-        note("NOT CHECKED: the screen always froze before Escape could be pressed")
+        if caughtFreezing == 0 {
+            try expect(missed == 0, "Escape went to the page \(missed) times while the screen was freezing")
+            note("NOT CHECKED: the screen always froze before Escape could be pressed")
+        }
+    }
+
+    /// The menu bar and the window order don't tell: Snapper changes neither.
+    private var appWithKeyboard: String {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(
+            AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute as CFString, &value
+        ) == .success, let app = value else { return "No app" }
+        var pid: pid_t = 0
+        AXUIElementGetPid(app as! AXUIElement, &pid)
+        return pid == snapper.process?.processIdentifier ? "Snapper" : "Process \(pid)"
     }
 
     /// Changes what Snapper remembers so the area no longer fits the display.
@@ -138,6 +156,10 @@ extension Journey {
         try stage.openPage(Stage.page)
         let area = CGRect(x: 243, y: 227, width: 261, height: 183)
 
+        // Later steps depend on seeing which keys reach the page.
+        Input.press(kVK_Return)
+        try waitFor("Return to reach the page") { stage.keysOnPage.contains(kVK_Return) }
+
         // With nothing to repeat, Return does nothing.
         try stage.openSelector()
         Input.press(kVK_Return)
@@ -170,7 +192,7 @@ extension Journey {
         try expect(stage.keysOnPage == keys, "Return reached the page: \(stage.keysOnPage.dropFirst(keys.count))")
         files = stage.savedFiles
 
-        try stage.cancelWhileFreezing()
+        try stage.cancelWhileOpening()
         try expect(stage.savedFiles == files, "Escape or the Return after it made a capture")
 
         // Copy text has no last area to repeat and leaves this one alone.
