@@ -80,6 +80,9 @@ final class TimerCaptureController {
             defer: false,
             screen: screen
         )
+        // AppKit counts `contentRect` from the corner of `screen`, which puts it
+        // off any display but the main one.
+        window.setFrame(screen.frame, display: false)
         // The window is closed while `countdownWindow` still holds it; the
         // AppKit default (release on close) would then release it twice.
         window.isReleasedWhenClosed = false

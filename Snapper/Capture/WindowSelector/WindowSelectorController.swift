@@ -90,6 +90,9 @@ final class WindowSelectorController {
                 defer: false,
                 screen: screen
             )
+            // AppKit counts `contentRect` from the corner of `screen`, which puts it
+            // off any display but the main one.
+            window.setFrame(screen.frame, display: false)
             window.level = .init(rawValue: Int(CGWindowLevelForKey(.maximumWindow)) - 1)
             window.isOpaque = false
             window.backgroundColor = NSColor.black.withAlphaComponent(0.01)

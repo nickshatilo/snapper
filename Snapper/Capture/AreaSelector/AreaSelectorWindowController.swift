@@ -227,6 +227,9 @@ final class AreaSelectorWindowController {
                 defer: false,
                 screen: screen
             )
+            // AppKit counts `contentRect` from the corner of `screen`, which puts it
+            // off any display but the main one.
+            window.setFrame(screen.frame, display: false)
             window.level = .init(rawValue: Int(CGWindowLevelForKey(.maximumWindow)))
             window.isOpaque = false
             window.backgroundColor = .clear
