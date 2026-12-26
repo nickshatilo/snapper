@@ -22,19 +22,24 @@ extension Journey {
             for y in stride(from: 0, to: pixels.height, by: 2) {
                 for x in stride(from: 0, to: pixels.width, by: 2) {
                     let pixel = pixels.rgba(x: x, y: y)
-                    if pixel.r > 200, pixel.g < 90, pixel.b > 200 { count += 1 }
+                    // A half faded icon is still showing.
+                    if pixel.r > 60, pixel.g < 40, pixel.b > 60 { count += 1 }
                 }
             }
             return count
         }
+        // Each change is timed under its own name, because macOS can take
+        // much longer over the first one.
+        var changes = 0
         func waitForIcon(_ visible: Bool) throws {
             let start = Date()
-            while Date().timeIntervalSince(start) < 8 {
+            changes += 1
+            while Date().timeIntervalSince(start) < 25 {
                 if (try iconPixels() > 100) == visible {
-                    return stage.time(visible ? "Icons shown" : "Icons hidden", Date().timeIntervalSince(start))
+                    return stage.time("\(changes). Icons \(visible ? "shown" : "hidden")", Date().timeIntervalSince(start))
                 }
             }
-            throw Failure("Desktop icons are still \(visible ? "hidden" : "showing") 8 s after the toggle")
+            throw Failure("Desktop icons are still \(visible ? "hidden" : "showing") 25 s after change \(changes)")
         }
         func finder() -> String {
             (try? Shell.run("/usr/bin/pgrep", ["-x", "Finder"]).trimmingCharacters(in: .whitespacesAndNewlines)) ?? "none"
@@ -48,6 +53,13 @@ extension Journey {
         try toggle()
         try waitForIcon(false)
         try expect(finder() == before, "Finder restarted while hiding icons")
+
+        for _ in 0..<2 {
+            try toggle()
+            try waitForIcon(true)
+            try toggle()
+            try waitForIcon(false)
+        }
 
         // Hidden icons are the system's state, not Snapper's: they stay hidden
         // when it quits, and the next toggle still brings them back.
