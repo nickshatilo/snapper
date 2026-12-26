@@ -13,6 +13,7 @@ struct CaptureOptions {
     var includeShadow: Bool = true
     var retina2x: Bool = true
     var jpegQuality: Double = 0.9
+    var allDisplays: Bool = false
 
     static func from(appState: AppState) -> CaptureOptions {
         CaptureOptions(
@@ -27,7 +28,8 @@ struct CaptureOptions {
             filenamePattern: appState.filenamePattern,
             includeShadow: appState.windowCaptureIncludeShadow,
             retina2x: appState.retina2x,
-            jpegQuality: appState.jpegQuality
+            jpegQuality: appState.jpegQuality,
+            allDisplays: appState.captureAllDisplays
         )
     }
 }

@@ -88,10 +88,26 @@ final class ScreenCaptureService {
         return snapshots
     }
 
-    func captureAllDisplays(retinaScale: Bool = true) async throws -> MultiDisplayCapture {
+    /// Captures the display `point` is on, or all of them in one picture
+    /// without a point.
+    func captureFullscreen(at point: CGPoint?, retinaScale: Bool = true) async throws -> MultiDisplayCapture {
         try ensureScreenCapturePermission()
         let content = try await fetchShareableContent()
-        return try await captureDisplays(content.displays, in: content, retinaScale: retinaScale)
+        var displays = content.displays
+        if let point, let index = Self.displayIndex(at: point, in: displays.map(displayRect)) {
+            displays = [displays[index]]
+        }
+        return try await captureDisplays(displays, in: content, retinaScale: retinaScale)
+    }
+
+    /// The display `point` is on, or the nearest one: at the very edge the
+    /// mouse can be reported just outside of them all.
+    static func displayIndex(at point: CGPoint, in frames: [CGRect]) -> Int? {
+        func distance(_ frame: CGRect) -> CGFloat {
+            hypot(max(frame.minX - point.x, 0, point.x - frame.maxX), max(frame.minY - point.y, 0, point.y - frame.maxY))
+        }
+        return frames.firstIndex { $0.contains(point) }
+            ?? frames.indices.min { distance(frames[$0]) < distance(frames[$1]) }
     }
 
     struct WindowCapture {

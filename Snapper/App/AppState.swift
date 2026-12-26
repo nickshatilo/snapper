@@ -70,6 +70,12 @@ final class AppState {
         didSet { enqueueDefault(windowCaptureIncludeShadow, forKey: Constants.Keys.windowCaptureIncludeShadow) }
     }
 
+    /// Whether a full screen capture shows every display in one picture, or
+    /// only the one the mouse is on.
+    var captureAllDisplays: Bool {
+        didSet { enqueueDefault(captureAllDisplays, forKey: Constants.Keys.captureAllDisplays) }
+    }
+
     var overlayCorner: OverlayCorner {
         didSet {
             enqueueDefault(overlayCorner.rawValue, forKey: Constants.Keys.overlayCorner)
@@ -132,6 +138,17 @@ final class AppState {
         self.freezeScreen = defaults.object(forKey: Constants.Keys.freezeScreen) as? Bool ?? true
         self.retina2x = defaults.object(forKey: Constants.Keys.retina2x) as? Bool ?? true
         self.windowCaptureIncludeShadow = defaults.object(forKey: Constants.Keys.windowCaptureIncludeShadow) as? Bool ?? true
+
+        if let captureAllDisplays = defaults.object(forKey: Constants.Keys.captureAllDisplays) as? Bool {
+            self.captureAllDisplays = captureAllDisplays
+        } else {
+            // An update must not leave displays out of the captures of people
+            // who are used to having them all: what is missing can't be added
+            // later. Stored now, because after setup a new user looks the same.
+            let usedBefore = defaults.bool(forKey: Constants.Keys.hasLaunchedBefore)
+            self.captureAllDisplays = usedBefore
+            defaults.set(usedBefore, forKey: Constants.Keys.captureAllDisplays)
+        }
 
         if let raw = defaults.string(forKey: Constants.Keys.overlayCorner),
            let corner = OverlayCorner(rawValue: raw) {

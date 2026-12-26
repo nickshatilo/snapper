@@ -46,4 +46,27 @@ final class AreaSelectorTests: XCTestCase {
         XCTAssertNotNil(across.rect(on: [laptop, monitor]))
         XCTAssertNil(across.rect(on: [monitor]))
     }
+
+    func testFullScreenCaptureUsesTheDisplayTheMouseIsOn() {
+        // CG coordinates: a second display to the left of and above the main one.
+        let frames = [CGRect(x: 0, y: 0, width: 1000, height: 800), CGRect(x: -1600, y: -100, width: 1600, height: 900)]
+        XCTAssertEqual(ScreenCaptureService.displayIndex(at: CGPoint(x: 0, y: 400), in: frames), 0)
+        XCTAssertEqual(ScreenCaptureService.displayIndex(at: CGPoint(x: -0.5, y: 400), in: frames), 1)
+        XCTAssertEqual(ScreenCaptureService.displayIndex(at: CGPoint(x: 1000, y: 400), in: frames), 0)
+        XCTAssertEqual(ScreenCaptureService.displayIndex(at: CGPoint(x: -300, y: -101), in: frames), 1)
+        XCTAssertNil(ScreenCaptureService.displayIndex(at: .zero, in: []))
+    }
+
+    func testAnUpdateKeepsAllDisplaysForPeopleWhoHadThem() {
+        for (usedBefore, expected) in [(true, true), (false, false)] {
+            let suite = "AreaSelectorTests.\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            if usedBefore { defaults.set(true, forKey: Constants.Keys.hasLaunchedBefore) }
+            XCTAssertEqual(AppState(defaults: defaults).captureAllDisplays, expected)
+            // The next launch comes after setup.
+            defaults.set(true, forKey: Constants.Keys.hasLaunchedBefore)
+            XCTAssertEqual(AppState(defaults: defaults).captureAllDisplays, expected)
+        }
+    }
 }

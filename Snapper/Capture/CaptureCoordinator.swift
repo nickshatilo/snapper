@@ -121,10 +121,14 @@ final class CaptureCoordinator {
     }
 
     private func captureFullscreen(options: CaptureOptions) {
+        // Read now: the mouse may move on to another display meanwhile.
+        let mouse = options.allDisplays ? nil : CoordinateSpace.appKitToCG(NSEvent.mouseLocation)
         Task {
             do {
-                let appName = ScreenWindow.frontmostApp(windows: ScreenWindow.onScreen())
-                let capture = try await captureService.captureAllDisplays(retinaScale: options.retina2x)
+                let windows = ScreenWindow.onScreen()
+                let capture = try await captureService.captureFullscreen(at: mouse, retinaScale: options.retina2x)
+                // Only a window on the captured display can name the app.
+                let appName = ScreenWindow.frontmostApp(windows: windows.filter { $0.frame.intersects(capture.sourceRect) })
                 let result = CaptureResult(
                     image: capture.image,
                     mode: .fullscreen,
