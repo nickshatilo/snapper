@@ -5,6 +5,9 @@ import CoreImage
 /// ordinary app. A line of text that starts with `qr:` or `bar:` is drawn as a
 /// code instead.
 enum Page {
+    /// Instead of text: a list that scrolls.
+    static let listArgument = "--list"
+
     static func run(frame: CGRect, text: [String]) -> Never {
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
@@ -16,9 +19,9 @@ enum Page {
         window.title = "Snapper test page"
         window.hasShadow = ProcessInfo.processInfo.environment["PAGE_SHADOW"] != nil
         window.colorSpace = .sRGB
-        // Text on top of the pattern must not darken the pixels around it.
-        window.hasShadow = text.isEmpty
-        window.contentView = text.isEmpty ? PatternView() : TextView(text)
+        window.contentView = text.isEmpty ? PatternView() : text == [listArgument] ? RowList.view() : TextView(text)
+        // Text that covers the whole screen, like a slide show.
+        if !text.isEmpty, window.frame == NSScreen.screens[0].frame { app.presentationOptions = [.hideDock, .hideMenuBar] }
         window.makeKeyAndOrderFront(nil)
         app.activate(ignoringOtherApps: true)
         app.run()
@@ -70,9 +73,12 @@ enum Page {
                     )
                     y += size.height + 16
                 } else {
-                    (line as NSString).draw(
+                    // "11<tab>words" draws the words at 11 pt.
+                    let parts = line.split(separator: "\t", maxSplits: 1).map(String.init)
+                    let size = parts.count == 2 ? Double(parts[0]) ?? 18 : 18
+                    ((parts.last ?? "") as NSString).draw(
                         at: CGPoint(x: 24, y: y),
-                        withAttributes: [.font: NSFont.systemFont(ofSize: 18), .foregroundColor: NSColor.black]
+                        withAttributes: [.font: NSFont.systemFont(ofSize: size), .foregroundColor: NSColor.black]
                     )
                     y += 32
                 }

@@ -17,6 +17,7 @@ final class Stage {
     private(set) var log: [String] = []
     private(set) var timings: [String: Double] = [:]
     private var pages: [Process] = []
+    private var endings: [() -> Void] = []
     private let started = Date()
 
     init(snapper: Snapper, folder: URL) throws {
@@ -120,7 +121,11 @@ final class Stage {
         throw Failure("\(what) has \(wrong) of \(pixels.width * pixels.height) pixels wrong")
     }
 
+    /// Runs after the failure picture is taken, unlike a journey's `defer`.
+    func whenDone(_ action: @escaping () -> Void) { endings.append(action) }
+
     func close() {
+        endings.forEach { $0() }
         pages.forEach { $0.terminate() }
         snapper.kill()
     }

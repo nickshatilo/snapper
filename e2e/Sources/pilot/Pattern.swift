@@ -57,15 +57,17 @@ struct Pixels {
         self.bytes = bytes
     }
 
-    init?(file: URL) {
+    /// `crop` keeps one part, in pixels counting down from the top.
+    init?(file: URL, crop: CGRect? = nil) {
         // Read at once: a source made from a path reads it bit by bit, and the
         // file can be replaced meanwhile. A PNG still being written can already
         // open, with its end missing.
         guard let data = try? Data(contentsOf: file),
               file.pathExtension != "png" || data.suffix(8).starts(with: Data("IEND".utf8)),
               let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
-        self.init(image)
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let part = crop.map({ image.cropping(to: $0) }) ?? image else { return nil }
+        self.init(part)
     }
 
     func rgba(x: Int, y: Int) -> (r: Int, g: Int, b: Int, a: Int) {

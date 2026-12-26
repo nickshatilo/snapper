@@ -51,6 +51,19 @@ final class ScrollCaptureTests: XCTestCase {
         XCTAssertEqual(stitcher.appendedHeight, 55)
     }
 
+    // MARK: - Scroll bars
+
+    func testScrollRangeOfBarsWithAndWithoutLimits() {
+        XCTAssertEqual(AutoScroller.scrollRange(value: 40, minimum: 0, maximum: 900, isEnabled: true), 0...900)
+        XCTAssertEqual(AutoScroller.scrollRange(value: 0, minimum: 0, maximum: 0, isEnabled: true), 0...0)
+        // A native list, scrolled to its end, and one that fits.
+        XCTAssertEqual(AutoScroller.scrollRange(value: 1, minimum: nil, maximum: nil, isEnabled: true), 0...1)
+        XCTAssertNil(AutoScroller.scrollRange(value: 0, minimum: nil, maximum: nil, isEnabled: false))
+        // Counted in something else, so its end isn't known.
+        XCTAssertNil(AutoScroller.scrollRange(value: 40, minimum: nil, maximum: nil, isEnabled: true))
+        XCTAssertNil(AutoScroller.scrollRange(value: 0, minimum: 0, maximum: nil, isEnabled: true))
+    }
+
     // MARK: - No-motion detection
 
     func testScrollMotionEstimatorTreatsFlatFramesAsStationary() {

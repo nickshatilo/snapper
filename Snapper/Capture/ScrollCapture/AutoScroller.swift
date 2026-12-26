@@ -116,11 +116,30 @@ final class AutoScroller {
             kAXValueAttribute as CFString,
             &isSettable
         )
-        guard settableResult == .success, isSettable.boolValue else {
+        guard settableResult == .success, isSettable.boolValue, scrollState(of: scrollBar) != nil else {
             return .event(point: point, appPID: appPID, appName: appName)
         }
 
         return .accessibility(scrollBar: scrollBar, appPID: appPID, appName: appName)
+    }
+
+    /// Where a scroll bar is and the values it goes through, top to bottom.
+    private static func scrollState(of scrollBar: AXUIElement) -> (value: Double, range: ClosedRange<Double>)? {
+        func number(_ attribute: String) -> Double? { copyNumberAttribute(attribute as CFString, from: scrollBar) }
+        guard let value = number(kAXValueAttribute),
+              let range = scrollRange(
+                  value: value, minimum: number(kAXMinValueAttribute), maximum: number(kAXMaxValueAttribute),
+                  isEnabled: number(kAXEnabledAttribute) != 0
+              ) else { return nil }
+        return (value, range)
+    }
+
+    /// Scroll bars of native Mac lists report no limits. Their value runs from
+    /// 0 to 1, and they are disabled while everything fits. `nil` when the
+    /// range can't be known, which leaves scroll events.
+    static func scrollRange(value: Double, minimum: Double?, maximum: Double?, isEnabled: Bool) -> ClosedRange<Double>? {
+        if let minimum, let maximum { return minimum <= maximum ? minimum...maximum : nil }
+        return minimum == nil && maximum == nil && isEnabled && (0...1).contains(value) ? 0...1 : nil
     }
 
     /// Frontmost normal-level window under the point, excluding Snapper's own
@@ -169,7 +188,7 @@ final class AutoScroller {
             // reach it. Steps never move it again; see `requestNextStep`.
             movePointer(to: point)
         case let .accessibility(scrollBar, _, _):
-            acceptedAXValue = copyNumberAttribute(kAXValueAttribute as CFString, from: scrollBar)
+            acceptedAXValue = Self.copyNumberAttribute(kAXValueAttribute as CFString, from: scrollBar)
             if let fraction = initialAXStepFraction(scrollBar: scrollBar) {
                 axStepFraction = fraction
             }
@@ -203,7 +222,7 @@ final class AutoScroller {
         switch target {
         case let .accessibility(scrollBar, _, _):
             axStepFraction = clamp(axStepFraction * ratio, to: axStepFractionRange)
-            acceptedAXValue = copyNumberAttribute(kAXValueAttribute as CFString, from: scrollBar)
+            acceptedAXValue = Self.copyNumberAttribute(kAXValueAttribute as CFString, from: scrollBar)
         case .event:
             eventStepPoints = clamp(eventStepPoints * ratio, to: eventStepPointsRange)
         }
@@ -267,18 +286,15 @@ final class AutoScroller {
     }
 
     private func requestAXScrollStep(scrollBar: AXUIElement) -> StepResult {
-        guard let currentValue = copyNumberAttribute(kAXValueAttribute as CFString, from: scrollBar),
-              let minValue = copyNumberAttribute(kAXMinValueAttribute as CFString, from: scrollBar),
-              let maxValue = copyNumberAttribute(kAXMaxValueAttribute as CFString, from: scrollBar) else {
+        guard let (currentValue, range) = Self.scrollState(of: scrollBar) else {
             return .failed
         }
-
-        let range = max(0.0001, maxValue - minValue)
-        if currentValue >= maxValue {
+        if currentValue >= range.upperBound {
             return .reachedEnd
         }
 
-        let newValue = min(maxValue, currentValue + (range * axStepFraction))
+        let length = range.upperBound - range.lowerBound
+        let newValue = min(range.upperBound, currentValue + (length * axStepFraction))
         let number = NSNumber(value: newValue)
         let result = AXUIElementSetAttributeValue(
             scrollBar,
@@ -380,7 +396,7 @@ final class AutoScroller {
         return size
     }
 
-    private func copyNumberAttribute(_ attribute: CFString, from element: AXUIElement) -> Double? {
+    private static func copyNumberAttribute(_ attribute: CFString, from element: AXUIElement) -> Double? {
         var value: CFTypeRef?
         let result = AXUIElementCopyAttributeValue(element, attribute, &value)
         guard result == .success else {

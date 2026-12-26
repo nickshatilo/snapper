@@ -30,6 +30,12 @@ let journeys: [Journey] = [
     .dragOutUnsaved,
     .twentyFiveCaptures,
     .pins,
+    .windowCapture,
+    .screenCapture,
+    .scrollList,
+    .scrollSafari,
+    .copyText,
+    .windowShadow,
 ]
 
 let arguments = Array(CommandLine.arguments.dropFirst())
