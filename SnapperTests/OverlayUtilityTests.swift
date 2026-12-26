@@ -128,7 +128,7 @@ final class OverlayUtilityTests: XCTestCase {
         manager.captures = [other, unsaved]
 
         let url = directory.appendingPathComponent("saved.png")
-        manager.markSaved(id: unsaved.id, url: url, fileSize: 1234)
+        manager.markSaved(id: unsaved.id, url: url, fileSize: 1234, version: nil)
 
         XCTAssertEqual(manager.captures.map(\.id), [other.id, unsaved.id])
         let saved = manager.captures[1]
@@ -140,7 +140,7 @@ final class OverlayUtilityTests: XCTestCase {
         XCTAssertNil(manager.captures[0].savedURL, "other captures must be left alone")
 
         // A capture dismissed while the save panel was open is simply gone.
-        manager.markSaved(id: UUID(), url: url, fileSize: 1)
+        manager.markSaved(id: UUID(), url: url, fileSize: 1, version: nil)
         XCTAssertEqual(manager.captures.map(\.fileSize), [0, 1234])
     }
 

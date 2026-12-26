@@ -22,7 +22,7 @@ final class HistoryAuditTests: XCTestCase {
             id: UUID(), recordID: UUID(), inMemoryImage: nil, thumbnail: image,
             mode: .area, timestamp: Date(), savedURL: nil,
             width: image.width, height: image.height, fileSize: 0, scale: 1
-        ).saved(to: url, fileSize: data.count)
+        ).saved(to: url, fileSize: data.count, version: CaptureFileVersion(url))
         XCTAssertNotNil(capture.originalFile)
         XCTAssertEqual(capture.resolvedImage()?.width, 8)
 
@@ -31,7 +31,7 @@ final class HistoryAuditTests: XCTestCase {
         try newData.write(to: url, options: .atomic)
         try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
         XCTAssertEqual(capture.resolvedImage()?.width, 12)
-        XCTAssertThrowsError(try capture.trashSavedFile()) { error in
+        XCTAssertThrowsError(try capture.removeSavedFile()) { error in
             XCTAssertEqual(error as? QuickAccessCapture.TrashError, .fileChanged)
         }
         XCTAssertEqual(try Data(contentsOf: url), newData)

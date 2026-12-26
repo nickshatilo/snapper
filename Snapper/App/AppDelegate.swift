@@ -100,8 +100,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard AnnotationEditorWindow.closeAllForTermination() else { return .terminateCancel }
         // A capture taken just before quitting may still be being saved.
-        let isWaiting = captureCoordinator?.waitForSaves { sender.reply(toApplicationShouldTerminate: true) }
-        return isWaiting == true ? .terminateLater : .terminateNow
+        let isWaiting = captureCoordinator?.waitForSaves { [weak self] in
+            // From the run loop, so the question doesn't block the main queue.
+            RunLoop.main.perform(inModes: [.common]) {
+                sender.reply(toApplicationShouldTerminate: self?.confirmQuit() ?? true)
+            }
+        }
+        if isWaiting == true { return .terminateLater }
+        return confirmQuit() ? .terminateNow : .terminateCancel
+    }
+
+    /// Asks before losing captures that couldn't be written anywhere, e.g. on
+    /// a full disk. Usually there are none, and nothing is asked.
+    private func confirmQuit() -> Bool {
+        guard let quickAccessManager, let historyManager else { return true }
+        let count = quickAccessManager.capturesOnlyInMemory(besides: historyManager.hasOriginal)
+        guard count > 0 else { return true }
+
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = count == 1 ? "1 capture isn’t saved" : "\(count) captures aren’t saved"
+        alert.informativeText = "Snapper has no copy on disk, so quitting now loses \(count == 1 ? "it" : "them")."
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\r"
+        alert.addButton(withTitle: "Quit Anyway").hasDestructiveAction = true
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     func applicationWillTerminate(_ notification: Notification) {
