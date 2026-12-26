@@ -168,6 +168,64 @@ final class QuickAccessLimitTests: XCTestCase {
         XCTAssertNil(manager.autoCloseTimer)
     }
 
+    /// Without keyboard navigation turned on in System Settings, as here.
+    func testGoingToAThumbnailPutsTheKeyboardOnTheNewestOne() async throws {
+        let item = GoToThumbnailMenuItem()
+        XCTAssertTrue(item.isHidden)
+        appState.thumbnailAutoCloseSeconds = 5
+        for name in ["older.png", "newest.png"] {
+            let url = directory.appendingPathComponent(name)
+            XCTAssertTrue(ImageUtils.save(image, to: url, format: .png))
+            _ = try addSaved(url)
+        }
+        XCTAssertFalse(item.isHidden)
+        let panel = try XCTUnwrap(NSApp.windows.compactMap { $0 as? QuickAccessPanel }.first(where: \.isVisible))
+        func settle() async throws { try await Task.sleep(for: .milliseconds(200)) }
+        func press(_ character: String, _ code: UInt16) throws {
+            panel.sendEvent(try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: panel.windowNumber, context: nil, characters: character,
+                charactersIgnoringModifiers: character, isARepeat: false, keyCode: code
+            )))
+        }
+        try await settle()
+        XCTAssertFalse(manager.hasKeyboard, "it is never taken unasked")
+        XCTAssertNotNil(manager.autoCloseTimer)
+
+        // The second time is after Escape.
+        for visit in 1...2 {
+            _ = item.target?.perform(item.action)
+            // A locked Mac gives no window the keyboard, or takes it back.
+            if !manager.hasKeyboard { panel.becomeKey() }
+            try await settle()
+            XCTAssertTrue(manager.hasKeyboard)
+            XCTAssertNil(manager.autoCloseTimer, "the keyboard is on a thumbnail")
+            pass(100)
+            XCTAssertEqual(manager.captures.count, 2)
+            guard visit == 1 else { break }
+            try press("\u{1B}", 53)
+            if manager.hasKeyboard { panel.resignKey() }
+            try await settle()
+            XCTAssertTrue(panel.isVisible)
+            XCTAssertNotNil(manager.autoCloseTimer)
+        }
+
+        // Return opens the one it is on.
+        let newest = manager.captures[0].id
+        let opened = expectation(forNotification: .openEditor, object: nil)
+        try press("\r", 36)
+        await fulfillment(of: [opened], timeout: 2)
+        XCTAssertFalse(manager.captures.contains { $0.id == newest })
+
+        panel.resignKey()
+        try await settle()
+        XCTAssertFalse(manager.hasKeyboard)
+        XCTAssertNotNil(manager.autoCloseTimer)
+        pass(5)
+        XCTAssertTrue(manager.captures.isEmpty)
+        XCTAssertTrue(item.isHidden)
+    }
+
     func testCapturesWithACopyInHistoryAreTrimmedLikeSavedOnes() throws {
         let kept = try (0..<21).map { _ in try addKeptInHistory() }
         XCTAssertEqual(manager.captures.map(\.id), kept.dropFirst().reversed())

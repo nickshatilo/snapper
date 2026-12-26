@@ -6,7 +6,6 @@ struct CaptureThumbnailView: View {
     let manager: QuickAccessManager
     let thumbnailWidth: CGFloat
     @State private var isHovering = false
-    @Environment(\.controlActiveState) private var controlActiveState
     /// Which part the keyboard or VoiceOver is on: the picture, or a button by
     /// its symbol.
     @FocusState private var keyboardFocus: String?
@@ -15,7 +14,7 @@ struct CaptureThumbnailView: View {
 
     /// The keyboard's place is remembered while it is in another window.
     private var hasFocus: Bool {
-        voiceOverFocus != nil || (keyboardFocus != nil && controlActiveState == .key)
+        voiceOverFocus != nil || (keyboardFocus != nil && manager.hasKeyboard)
     }
 
     var body: some View {
@@ -36,7 +35,7 @@ struct CaptureThumbnailView: View {
                 .onTapGesture {
                     manager.openInEditor(capture)
                 }
-                .focusable(interactions: .activate)
+                .focusable(interactions: manager.isKeyboardInvited ? .automatic : .activate)
                 .focused($keyboardFocus, equals: Self.picture)
                 .accessibilityFocused($voiceOverFocus, equals: Self.picture)
                 .onKeyPress(.return) {
@@ -53,6 +52,9 @@ struct CaptureThumbnailView: View {
         .onHover { hovering in
             isHovering = hovering
             manager.setUse(.hover(capture.id), hovering)
+        }
+        .onChange(of: manager.isKeyboardInvited) { _, isInvited in
+            if isInvited, manager.captures.first?.id == capture.id { keyboardFocus = Self.picture }
         }
         .onChange(of: hasFocus) { _, hasFocus in
             manager.setUse(.focus(capture.id), hasFocus)
