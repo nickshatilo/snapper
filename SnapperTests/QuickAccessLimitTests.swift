@@ -9,6 +9,7 @@ final class QuickAccessLimitTests: XCTestCase {
     private var suiteName = ""
     private var directory: URL!
     private var saveFolder: URL!
+    private var appState: AppState!
     private var manager: QuickAccessManager!
 
     override func setUp() async throws {
@@ -18,7 +19,7 @@ final class QuickAccessLimitTests: XCTestCase {
         try FileManager.default.createDirectory(at: saveFolder, withIntermediateDirectories: true)
         suiteName = "QuickAccessLimitTests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        let appState = AppState(defaults: defaults)
+        appState = AppState(defaults: defaults)
         // Tests must never write to the real save folder.
         appState.saveDirectory = saveFolder
         manager = QuickAccessManager(appState: appState)
@@ -27,6 +28,8 @@ final class QuickAccessLimitTests: XCTestCase {
     override func tearDown() async throws {
         manager.captures.map(\.id).forEach(manager.removeCapture)
         manager = nil
+        // Its delayed write would bring the settings back.
+        appState = nil
         UserDefaults.standard.removePersistentDomain(forName: suiteName)
         try FileManager.default.removeItem(at: directory)
     }
@@ -83,6 +86,37 @@ final class QuickAccessLimitTests: XCTestCase {
         let gone = try addSaved(url)
         try FileManager.default.removeItem(at: url)
         XCTAssertFalse(try XCTUnwrap(manager.captures.first { $0.id == gone }).isOnlyCopy)
+    }
+
+    func testOnlyCopiesAreNeverClosedAutomatically() throws {
+        let onlyCopy = addUnsaved(), inHistory = try addKeptInHistory()
+        let saved = try addSaved(), deleted = addUnsaved(), saving = addSaving()
+        let url = try writeFile("deleted.png")
+        manager.markSaved(id: deleted, as: try XCTUnwrap(SavedFile(url)))
+        func leaveAlone(ticks: Int) { for _ in 0..<ticks { manager.countDown(isInUse: false) } }
+
+        leaveAlone(ticks: 200)
+        XCTAssertEqual(manager.captures.count, 5, "it is off until someone turns it on")
+
+        appState.thumbnailAutoCloseSeconds = 5
+        let records = expectation(forNotification: .deleteHistoryRecord, object: nil)
+        records.isInverted = true
+        leaveAlone(ticks: 9)
+        manager.countDown(isInUse: true)
+        leaveAlone(ticks: 9)
+        XCTAssertEqual(manager.captures.count, 5, "using one restarts the wait")
+        try FileManager.default.removeItem(at: url)
+        leaveAlone(ticks: 1)
+        XCTAssertEqual(manager.captures.map(\.id), [saving.id, deleted, onlyCopy])
+        XCTAssertFalse(manager.captures.contains { [saved, inHistory].contains($0.id) })
+
+        // One whose save fails is the only copy too.
+        finishSave(saving.recordID)
+        leaveAlone(ticks: 200)
+        XCTAssertEqual(manager.captures.map(\.id), [saving.id, deleted, onlyCopy])
+        wait(for: [records], timeout: 0.1)
+        let files = try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasSuffix(".png") }
+        XCTAssertEqual(files.count, 2, "closing deletes nothing")
     }
 
     func testCapturesWithACopyInHistoryAreTrimmedLikeSavedOnes() throws {

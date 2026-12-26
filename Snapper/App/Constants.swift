@@ -17,6 +17,7 @@ enum Constants {
         static let freezeScreen = "freezeScreen"
         static let retina2x = "retina2x"
         static let overlayCorner = "overlayCorner"
+        static let thumbnailAutoCloseSeconds = "thumbnailAutoCloseSeconds"
         static let historyRetentionDays = "historyRetentionDays"
         static let defaultPinnedOpacity = "defaultPinnedOpacity"
         static let pinnedScreenshots = "pinnedScreenshots"

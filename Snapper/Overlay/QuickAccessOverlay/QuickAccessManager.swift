@@ -26,6 +26,10 @@ final class QuickAccessManager {
     /// two saves running.
     @ObservationIgnored private var pendingSaves: [UUID: PendingSave] = [:]
     @ObservationIgnored private var saveAllCompletion: (() -> Void)?
+    @ObservationIgnored private var autoCloseTimer: Timer?
+    /// How long each thumbnail has been left alone, by capture.
+    @ObservationIgnored private var idleSeconds: [UUID: TimeInterval] = [:]
+    private static let autoCloseInterval: TimeInterval = 0.5
     private let thumbnailWidth: CGFloat = 240
     private let thumbnailMaxHeight: CGFloat = 170
     private let thumbnailHorizontalInset: CGFloat = 8
@@ -42,6 +46,7 @@ final class QuickAccessManager {
     }
 
     deinit {
+        autoCloseTimer?.invalidate()
         for token in observerTokens {
             NotificationCenter.default.removeObserver(token)
         }
@@ -77,6 +82,52 @@ final class QuickAccessManager {
             self?.updatePanelLayout(animated: true)
         }
         observerTokens.append(screenToken)
+
+        let autoCloseToken = NotificationCenter.default.addObserver(
+            forName: .thumbnailAutoCloseChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.idleSeconds = [:]
+            self?.updateAutoCloseTimer()
+        }
+        observerTokens.append(autoCloseToken)
+    }
+
+    private func updateAutoCloseTimer() {
+        guard appState.thumbnailAutoCloseSeconds > 0, panel != nil else {
+            autoCloseTimer?.invalidate()
+            autoCloseTimer = nil
+            idleSeconds = [:]
+            return
+        }
+        guard autoCloseTimer == nil else { return }
+        // In the default mode, so it stands still while a menu or a save panel
+        // is open.
+        autoCloseTimer = .scheduledTimer(withTimeInterval: Self.autoCloseInterval, repeats: true) { [weak self] _ in
+            guard let self, let panel = self.panel else { return }
+            // A held button may be dragging a thumbnail somewhere else.
+            self.countDown(isInUse: panel.frame.contains(NSEvent.mouseLocation) || NSEvent.pressedMouseButtons != 0)
+        }
+    }
+
+    /// Closes the thumbnails that were left alone for long enough, except any
+    /// that is still being saved or is the only copy. Using one restarts the
+    /// wait for all: closing another would move it away from the pointer.
+    func countDown(isInUse: Bool) {
+        guard !isInUse, !isSavingAll else {
+            idleSeconds = [:]
+            return
+        }
+        idleSeconds = Dictionary(uniqueKeysWithValues: captures.map {
+            ($0.id, (idleSeconds[$0.id] ?? 0) + Self.autoCloseInterval)
+        })
+        let limit = TimeInterval(appState.thumbnailAutoCloseSeconds)
+        guard limit > 0 else { return }
+        for capture in captures where idleSeconds[capture.id] ?? 0 >= limit
+            && pendingSaves[capture.recordID] == nil && !capture.isOnlyCopy {
+            removeCapture(capture.id)
+        }
     }
 
     func addCapture(_ info: CaptureCompletedInfo) {
@@ -344,11 +395,13 @@ final class QuickAccessManager {
         let shouldAnimate = panel?.isVisible == true
         updatePanelLayout(animated: shouldAnimate)
         panel?.orderFront(nil)
+        updateAutoCloseTimer()
     }
 
     private func hidePanel() {
         panel?.orderOut(nil)
         panel = nil
+        updateAutoCloseTimer()
     }
 
     private func updatePanelLayout(animated: Bool) {
@@ -414,6 +467,10 @@ final class QuickAccessManager {
         let imageHeight = min(thumbnailMaxHeight, max(56, rawHeight))
         return imageHeight + thumbnailVerticalInset
     }
+}
+
+extension Notification.Name {
+    static let thumbnailAutoCloseChanged = Notification.Name("thumbnailAutoCloseChanged")
 }
 
 /// The path can be reused while a Quick Access thumbnail is still visible.

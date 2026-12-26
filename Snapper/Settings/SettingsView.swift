@@ -279,7 +279,20 @@ struct SettingsView: View {
                 .frame(width: 170)
             }
 
-            Text("Preview thumbnails stay visible until you dismiss them.")
+            RowWithTrailingControl(title: "Close Thumbnails") {
+                Picker("Close Thumbnails", selection: appState.thumbnailAutoCloseSeconds) {
+                    Text("Never").tag(0)
+                    Text("After 5 seconds").tag(5)
+                    Text("After 10 seconds").tag(10)
+                    Text("After 30 seconds").tag(30)
+                }
+                .labelsHidden()
+                .frame(width: 170)
+            }
+
+            Text(appState.thumbnailAutoCloseSeconds.wrappedValue == 0
+                ? "Preview thumbnails stay visible until you dismiss them."
+                : "They wait while you use them. A capture that isn’t saved anywhere else always stays.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 

@@ -78,6 +78,14 @@ final class AppState {
         }
     }
 
+    /// How long a thumbnail stays when nobody touches it; 0 is until dismissed.
+    var thumbnailAutoCloseSeconds: Int {
+        didSet {
+            enqueueDefault(thumbnailAutoCloseSeconds, forKey: Constants.Keys.thumbnailAutoCloseSeconds)
+            NotificationCenter.default.post(name: .thumbnailAutoCloseChanged, object: nil)
+        }
+    }
+
     var historyRetentionDays: Int {
         didSet { enqueueDefault(historyRetentionDays, forKey: Constants.Keys.historyRetentionDays) }
     }
@@ -141,6 +149,7 @@ final class AppState {
             self.overlayCorner = .bottomRight
         }
 
+        self.thumbnailAutoCloseSeconds = max(0, defaults.integer(forKey: Constants.Keys.thumbnailAutoCloseSeconds))
         self.historyRetentionDays = defaults.object(forKey: Constants.Keys.historyRetentionDays) as? Int ?? 30
         self.defaultPinnedOpacity = defaults.object(forKey: Constants.Keys.defaultPinnedOpacity) as? Double ?? 1.0
 

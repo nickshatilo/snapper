@@ -5,6 +5,7 @@ let journeys: [Journey] = [
     .areaCapture, .areaCaptureLive, .shortcuts,
     .automationLinks,
     .formatHEIC,
+    .overlayAutoClose,
 ]
 
 let arguments = Array(CommandLine.arguments.dropFirst())
