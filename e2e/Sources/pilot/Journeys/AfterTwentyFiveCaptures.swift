@@ -10,10 +10,11 @@ extension Journey {
     ) { stage in
         let snapper = stage.snapper
         let page = CGRect(x: 60, y: 80, width: 640, height: 560)
-        // A different place and size each, so every picture says which it is.
+        // A different place and size each, so every picture says which it is,
+        // and wider than Snapper's 300 px previews, so those don't count.
         let areas = (0..<25).map { (index: Int) -> CGRect in
-            let x = 84 + index % 5 * 97, y = 110 + index / 5 * 83
-            return CGRect(x: x, y: y, width: 150 + index * 3, height: 100 + index % 7 * 4)
+            let x = 84 + index % 5 * 55, y = 110 + index / 5 * 75
+            return CGRect(x: x, y: y, width: 310 + index * 3, height: 180 + index % 7 * 4)
         }
         let places = areas.map { $0.offsetBy(dx: -page.minX, dy: -page.minY) }
         let originals = FileManager.default.homeDirectoryForCurrentUser
