@@ -167,7 +167,8 @@ final class TextRecognitionTests: XCTestCase {
         let emails = blocks.filter { $0.text.contains("@example.com") }
         XCTAssertEqual(emails.count, 20)
         XCTAssertTrue(emails.allSatisfy { $0.imageRect.minX > 100 && $0.imageRect.maxX < 700 })
-        let first = try XCTUnwrap(emails.first { $0.text.contains("person0@") })
+        // By its place: macOS 15 reads the 0 in "person0" as an O.
+        let first = try XCTUnwrap(emails.max { $0.imageRect.midY < $1.imageRect.midY })
         XCTAssertEqual(first.imageRect.midY, 2190, accuracy: 12)
     }
 
