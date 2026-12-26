@@ -10,6 +10,9 @@ final class PinnedScreenshotManager {
     private let defaults: UserDefaults
     private let pinsDirectory: URL
     private var unrestored: [UUID: [String: Any]] = [:]
+    private lazy var grabber = LockedPinGrabber { [weak self] in self.map { Array($0.panels.values) } ?? [] }
+    /// For the menu bar, whose items are made anew when shortcuts change.
+    private(set) static var lockedPinCount = 0
 
     init(
         appState: AppState,
@@ -48,6 +51,7 @@ final class PinnedScreenshotManager {
             guard let id = notification.object as? UUID else { return }
             self?.panels.removeValue(forKey: id)
             self?.persistState()
+            self?.lockedPinsDidChange()
         }
         observerTokens.append(closeToken)
 
@@ -57,8 +61,24 @@ final class PinnedScreenshotManager {
             queue: .main
         ) { [weak self] _ in
             self?.persistState()
+            self?.lockedPinsDidChange()
         }
         observerTokens.append(lockToken)
+
+        let unlockToken = NotificationCenter.default.addObserver(
+            forName: .unlockPins,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.panels.values.forEach { $0.setLocked(false) }
+        }
+        observerTokens.append(unlockToken)
+    }
+
+    private func lockedPinsDidChange() {
+        grabber.update()
+        Self.lockedPinCount = panels.values.filter(\.isLocked).count
+        NotificationCenter.default.post(name: .lockedPinsChanged, object: nil)
     }
 
     func pinImage(
@@ -197,5 +217,6 @@ final class PinnedScreenshotManager {
 
         // Reconcile after all the restorable panels exist.
         persistState()
+        lockedPinsDidChange()
     }
 }
