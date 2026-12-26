@@ -216,6 +216,112 @@ final class EditorExportTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path).count, 1)
     }
 
+    // MARK: - Protecting files
+
+    /// Runs `body` in an empty folder, with `choose` in place of the save
+    /// panel and `confirm` in place of the question about pages.
+    @MainActor
+    private func withFolder(
+        choose: @escaping (NSSavePanel) -> URL?, confirm: @escaping (NSAlert) -> Bool = { _ in XCTFail("Asked"); return false },
+        _ body: (URL) throws -> Void
+    ) throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let (oldChoose, oldConfirm) = (EditorExporter.chooseFile, EditorExporter.confirm)
+        (EditorExporter.chooseFile, EditorExporter.confirm) = (choose, confirm)
+        defer {
+            (EditorExporter.chooseFile, EditorExporter.confirm) = (oldChoose, oldConfirm)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        try body(folder)
+    }
+
+    private func writeTIFF(pages: Int, to url: URL) throws {
+        let file = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, "public.tiff" as CFString, pages, nil))
+        for _ in 0..<pages { CGImageDestinationAddImage(file, solidImage(), nil) }
+        XCTAssertTrue(CGImageDestinationFinalize(file))
+    }
+
+    @MainActor
+    func testEverySaveWritesTheFormatInItsName() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("EditorExportTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for format in ImageFormat.allCases {
+            let state = CanvasState(image: solidImage())
+            let options = CaptureOptions(format: format, saveDirectory: folder)
+            for _ in 0..<2 {
+                state.addAnnotation(makeRect())
+                XCTAssertTrue(EditorExporter.save(state, options: options))
+                assertContentMatchesName(of: try XCTUnwrap(state.lastSavedURL))
+            }
+        }
+    }
+
+    @MainActor
+    func testSaveAsksOnceAnotherFileTookItsPlace() throws {
+        var asked = 0
+        try withFolder(choose: { _ in asked += 1; return nil }) { folder in
+            var options = CaptureOptions()
+            options.saveDirectory = folder
+            let state = CanvasState(image: solidImage())
+            state.addAnnotation(makeRect())
+            XCTAssertTrue(EditorExporter.save(state, options: options))
+            let url = try XCTUnwrap(state.lastSavedURL)
+
+            try FileManager.default.removeItem(at: url)
+            try Data("the original".utf8).write(to: url)
+            state.addAnnotation(makeRect(10))
+            XCTAssertFalse(EditorExporter.save(state, options: options))
+            XCTAssertEqual(asked, 1)
+            XCTAssertEqual(try Data(contentsOf: url), Data("the original".utf8))
+            XCTAssertTrue(state.hasUnsavedChanges)
+
+            try FileManager.default.removeItem(at: url)
+            XCTAssertFalse(EditorExporter.save(state, options: options))
+            XCTAssertEqual(asked, 2)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        }
+    }
+
+    @MainActor
+    func testCopyingAnOpenedImageDoesNotCountAsSavingIt() {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        for (source, unsaved) in [(URL(fileURLWithPath: "/x/plan.png"), true), (nil, false)] {
+            let state = CanvasState(image: solidImage(), source: source)
+            state.addAnnotation(makeRect())
+            EditorExporter.copyToClipboard(state, screen: nil, to: board)
+            XCTAssertEqual(state.hasUnsavedChanges, unsaved)
+        }
+    }
+
+    @MainActor
+    func testReplacingAnOriginalWithSeveralPagesAsksFirst() throws {
+        var target: URL?, questions: [NSAlert] = []
+        try withFolder(choose: { _ in target }, confirm: { questions.append($0); return false }) { folder in
+            let scan = folder.appendingPathComponent("scan.tiff"), page = folder.appendingPathComponent("page.tiff")
+            try writeTIFF(pages: 3, to: scan)
+            try writeTIFF(pages: 1, to: page)
+            let original = try Data(contentsOf: scan)
+
+            let state = CanvasState(image: solidImage(), source: scan)
+            target = scan
+            XCTAssertFalse(EditorExporter.save(state, options: CaptureOptions()))
+            XCTAssertEqual(try Data(contentsOf: scan), original)
+            XCTAssertEqual(questions.count, 1)
+            XCTAssertTrue(try XCTUnwrap(questions.first).messageText.contains("3 pages"))
+            XCTAssertEqual(questions.first?.buttons.first?.title, "Cancel")
+            XCTAssertEqual(questions.first?.buttons.first?.keyEquivalent, "\r")
+
+            target = folder.appendingPathComponent("scan edited.tiff")
+            XCTAssertTrue(EditorExporter.save(state, options: CaptureOptions()))
+            target = page
+            XCTAssertTrue(EditorExporter.save(CanvasState(image: solidImage(), source: page), options: CaptureOptions()))
+            XCTAssertEqual(questions.count, 1, "Only losing pages needs a question")
+        }
+    }
+
     // MARK: - Counter letters
 
     func testCounterLettersContinuePastZ() {

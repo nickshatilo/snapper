@@ -14,8 +14,8 @@ final class AnnotationEditorWindow: NSObject, NSWindowDelegate {
     let window: NSWindow
     private let canvasState: CanvasState
 
-    init(image: CGImage, scale: CGFloat, styleDefaults: UserDefaults = .standard) {
-        let canvasState = CanvasState(image: image, scale: scale)
+    init(image: CGImage, scale: CGFloat, source: URL? = nil, styleDefaults: UserDefaults = .standard) {
+        let canvasState = CanvasState(image: image, scale: scale, source: source)
         let toolManager = ToolManager()
         EditorStyle.restore(into: toolManager, from: styleDefaults)
         let view = AnnotationEditorView(canvasState: canvasState, toolManager: toolManager, styleDefaults: styleDefaults)
@@ -35,12 +35,11 @@ final class AnnotationEditorWindow: NSObject, NSWindowDelegate {
         window.styleMask.insert(.fullSizeContentView)
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        window.title = "Annotation Editor"
+        window.title = source?.lastPathComponent ?? "Annotation Editor"
         // A Swift strong reference plus the AppKit default (release on close)
         // double-releases the window during close.
         window.isReleasedWhenClosed = false
         window.setContentSize(NSSize(width: max(720, targetWidth), height: max(520, targetHeight)))
-        window.minSize = NSSize(width: 600, height: 400)
         window.center()
         self.window = window
         self.canvasState = canvasState
@@ -51,11 +50,21 @@ final class AnnotationEditorWindow: NSObject, NSWindowDelegate {
 
     /// `scale` is the backing scale of the display the image was captured
     /// from; exports from the editor carry it.
-    static func open(with image: CGImage, scale: CGFloat = 1) {
-        let editorWindow = AnnotationEditorWindow(image: image, scale: scale)
+    static func open(with image: CGImage, scale: CGFloat = 1, source: URL? = nil) {
+        let editorWindow = AnnotationEditorWindow(image: image, scale: scale, source: source)
         activeWindows[editorWindow.id] = editorWindow
         editorWindow.window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// Brings forward the editor a file is already open in, if there is one.
+    static func showEditor(of url: URL) -> Bool {
+        guard let editor = activeWindows.values.first(where: {
+            $0.canvasState.sourceURL?.standardizedFileURL == url.standardizedFileURL
+        }) else { return false }
+        editor.window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        return true
     }
 
     /// Runs the unsaved-changes prompt for every open editor before the app
@@ -79,7 +88,8 @@ final class AnnotationEditorWindow: NSObject, NSWindowDelegate {
         guard canvasState.hasUnsavedChanges else { return true }
 
         let alert = NSAlert()
-        alert.messageText = "Do you want to save the changes to this screenshot?"
+        let kind = canvasState.sourceURL == nil ? "screenshot" : "image"
+        alert.messageText = "Do you want to save the changes to this \(kind)?"
         alert.informativeText = "Your changes will be lost if you don't save them."
         // Order matters: the first button is the default (Return) and AppKit
         // binds Escape to the button titled "Cancel".
@@ -126,6 +136,11 @@ private final class EditorWindow: NSWindow {
     weak var document: CanvasState?
     weak var tools: ToolManager?
 
+    override func resignKey() {
+        super.resignKey()
+        document?.openGroup = nil
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard let state = document, event.modifierFlags.contains(.command),
               event.modifierFlags.intersection([.option, .control]).isEmpty else {
@@ -141,6 +156,10 @@ private final class EditorWindow: NSWindow {
             return true
         }
         if state.showCommands { return super.performKeyEquivalent(with: event) }
+        if key == "o", !shifted {
+            AnnotationEditorWindow.chooseImages()
+            return true
+        }
         if key == "s" {
             let options = AnnotationEditorWindow.saveOptionsProvider?() ?? CaptureOptions()
             if shifted { EditorExporter.saveAs(state, jpegQuality: options.jpegQuality) }

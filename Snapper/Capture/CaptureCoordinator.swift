@@ -4,18 +4,11 @@ final class CaptureCoordinator {
     private let appState: AppState
     private let notificationCenter: NotificationCenter
     private let captureService = ScreenCaptureService()
-    private lazy var scrollCaptureCoordinator = ScrollCaptureCoordinator(
-        appState: appState,
-        finishCapture: { [weak self] result, options in
-            await self?.finishCapture(result: result, options: options)
-        },
-        handleError: { [weak self] error, context in
-            self?.handleCaptureError(error, context: context)
-        },
-        onSessionEnd: { [weak self] in
-            self?.appState.isCapturing = false
-        }
-    )
+    /// The capture under way. Set exactly while `isCapturing` is.
+    private var current: CaptureRequest?
+    /// What a scroll session captured, until its control panel has closed.
+    private var scrollResult: CaptureResult?
+    private var scrollCaptureCoordinator: ScrollCaptureCoordinator?
     private var areaSelectorController: AreaSelectorWindowController?
     private var windowSelectorController: WindowSelectorController?
     private var observerTokens: [NSObjectProtocol] = []
@@ -52,10 +45,12 @@ final class CaptureCoordinator {
             object: nil,
             queue: .main
         ) { [weak self] notification in
-            if let request = notification.object as? TimerCaptureRequest {
-                self?.startTimerCapture(request: request)
+            if let request = notification.object as? CaptureRequest {
+                self?.start(request)
+            } else if let request = notification.object as? TimerCaptureRequest {
+                self?.start(CaptureRequest(request.mode, seconds: request.seconds))
             } else if let mode = notification.object as? CaptureMode {
-                self?.startCapture(mode: mode)
+                self?.start(CaptureRequest(mode))
             }
         }
         observerTokens.append(token)
@@ -64,8 +59,8 @@ final class CaptureCoordinator {
             forName: .ocrCaptureDidFinish,
             object: nil,
             queue: .main
-        ) { [weak self] _ in
-            self?.appState.isCapturing = false
+        ) { [weak self] notification in
+            self?.end(notification.object as? CaptureRequest.Outcome ?? .cancelled)
         }
         observerTokens.append(ocrFinishToken)
 
@@ -77,28 +72,46 @@ final class CaptureCoordinator {
             guard let self else { return }
             if let mode = notification.object as? CaptureMode {
                 // The countdown owns the existing capture reservation. Continue
-                // directly instead of re-entering startCapture and hitting its guard.
+                // directly instead of starting again and hitting its guard.
                 guard self.appState.isCapturing else { return }
                 self.performCapture(mode: mode == .timer ? .fullscreen : mode)
             } else {
                 // A nil mode means the countdown was cancelled or could not start.
-                self.appState.isCapturing = false
+                self.end(.cancelled)
             }
         }
         observerTokens.append(timerFinishToken)
     }
 
-    func startCapture(mode: CaptureMode) {
-        guard !appState.isCapturing else { return }
+    private func start(_ request: CaptureRequest) {
+        guard !request.isCancelled else { return }
+        guard !appState.isCapturing else { return request.finish(.busy) }
         appState.isCapturing = true
+        current = request
+        request.onCancel = { [weak self] in self?.closeForCancelledRequest() }
 
-        performCapture(mode: mode)
+        if let seconds = request.seconds {
+            notificationCenter.post(name: .startTimerCapture, object: TimerCaptureRequest(seconds: seconds, mode: request.mode))
+        } else {
+            performCapture(mode: request.mode)
+        }
     }
 
-    private func startTimerCapture(request: TimerCaptureRequest) {
-        guard !appState.isCapturing else { return }
-        appState.isCapturing = true
-        notificationCenter.post(name: .startTimerCapture, object: request)
+    /// Closes whatever the capture under way shows. What it closes then ends
+    /// the capture; one that is past choosing is dropped in `finishCapture`.
+    private func closeForCancelledRequest() {
+        areaSelectorController?.dismiss()
+        windowSelectorController?.dismiss()
+        scrollCaptureCoordinator?.cancel()
+        notificationCenter.post(name: .cancelCapture, object: nil)
+    }
+
+    /// Ends the capture under way, the only one there can be.
+    private func end(_ outcome: CaptureRequest.Outcome) {
+        appState.isCapturing = false
+        let request = current
+        current = nil
+        request?.finish(outcome)
     }
 
     private func performCapture(mode: CaptureMode) {
@@ -121,10 +134,16 @@ final class CaptureCoordinator {
     }
 
     private func captureFullscreen(options: CaptureOptions) {
+        // Read now: the mouse may move on to another display meanwhile.
+        let mouse = options.allDisplays ? nil : CoordinateSpace.appKitToCG(NSEvent.mouseLocation)
         Task {
             do {
-                let appName = ScreenWindow.frontmostApp(windows: ScreenWindow.onScreen())
-                let capture = try await captureService.captureAllDisplays(retinaScale: options.retina2x)
+                let windows = ScreenWindow.onScreen()
+                let capture = try await captureService.captureFullscreen(
+                    at: mouse, retinaScale: options.retina2x, showsCursor: options.includeCursor
+                )
+                // Only a window on the captured display can name the app.
+                let appName = ScreenWindow.frontmostApp(windows: windows.filter { $0.frame.intersects(capture.sourceRect) })
                 let result = CaptureResult(
                     image: capture.image,
                     mode: .fullscreen,
@@ -149,12 +168,13 @@ final class CaptureCoordinator {
             self.areaSelectorController = nil
 
             guard let selection else {
-                self.appState.isCapturing = false
+                self.end(.cancelled)
                 return
             }
             let rect = selection.rect
             // Convert on the main thread; the task below runs off it.
             let cgRect = CoordinateSpace.appKitToCG(rect)
+            let lastArea = LastArea(rect, on: LastArea.Screen.connected)
 
             Task {
                 do {
@@ -166,9 +186,11 @@ final class CaptureCoordinator {
                     } else {
                         image = try await self.captureService.captureRect(
                             cgRect,
-                            retinaScale: options.retina2x
+                            retinaScale: options.retina2x,
+                            showsCursor: options.includeCursor
                         )
                     }
+                    LastArea.save(lastArea)
                     let result = CaptureResult(
                         image: image,
                         mode: .area,
@@ -189,7 +211,9 @@ final class CaptureCoordinator {
         areaSelectorController?.show(
             freezeScreen: options.freezeScreen,
             showMagnifier: options.showMagnifier,
-            retinaScale: options.retina2x
+            retinaScale: options.retina2x,
+            showsCursor: options.includeCursor,
+            offersLastArea: true
         )
     }
 
@@ -202,7 +226,7 @@ final class CaptureCoordinator {
             self.windowSelectorController = nil
 
             guard let windowInfo else {
-                self.appState.isCapturing = false
+                self.end(.cancelled)
                 return
             }
 
@@ -211,7 +235,8 @@ final class CaptureCoordinator {
                     let capture = try await self.captureService.captureWindow(
                         windowInfo.window,
                         retinaScale: options.retina2x,
-                        includeShadow: options.includeShadow
+                        includeShadow: options.includeShadow,
+                        showsCursor: options.includeCursor
                     )
                     let result = CaptureResult(
                         image: capture.image,
@@ -238,13 +263,38 @@ final class CaptureCoordinator {
     }
 
     private func captureScroll(options: CaptureOptions) {
-        scrollCaptureCoordinator.start(options: options)
+        let request = current
+        let session = ScrollCaptureCoordinator(
+            appState: appState,
+            finishCapture: { [weak self] result, options in
+                await self?.finishCapture(result: result, options: options)
+            },
+            handleError: { [weak self] error, context in
+                self?.handleCaptureError(error, context: context)
+            },
+            onSessionEnd: { [weak self] in
+                // An error ended the capture before this, and another one may
+                // be under way by now.
+                guard let self, self.current === request else { return }
+                let result = self.scrollResult
+                self.scrollResult = nil
+                self.scrollCaptureCoordinator = nil
+                self.end(result.map { .image($0) } ?? .cancelled)
+            }
+        )
+        scrollCaptureCoordinator = session
+        session.start(options: options)
     }
 
     /// Shows the capture first, then copies and saves it behind the thumbnail.
     /// Returns once the clipboard is ready.
     @MainActor
     func finishCapture(result: CaptureResult, options: CaptureOptions) async {
+        if current?.isCancelled == true {
+            // Scroll sessions end by themselves.
+            if result.mode != .scroll { end(.cancelled) }
+            return
+        }
         // Read before the first suspension: anything copied from here on,
         // including from the thumbnail itself, is newer than this capture.
         let changeCount = pasteboard.changeCount
@@ -278,7 +328,7 @@ final class CaptureCoordinator {
             exportData = encoded.data(for: options.saveToFile ? options.format : .png)
         }
         // Scroll sessions release the reservation when the control panel closes.
-        if result.mode != .scroll { appState.isCapturing = false }
+        if result.mode == .scroll { scrollResult = result } else { end(.image(result)) }
 
         // Play sound
         if options.playSound {
@@ -399,7 +449,9 @@ final class CaptureCoordinator {
 
     @MainActor
     private func handleCaptureError(_ error: Error, context: String) {
-        appState.isCapturing = false
+        let isCancelled = current?.isCancelled == true
+        end(.failed(error))
+        guard !isCancelled else { return }
 
         if let captureError = error as? CaptureError, captureError == .permissionDenied {
             PermissionChecker.promptForScreenRecordingInSettings()
@@ -443,4 +495,6 @@ extension Notification.Name {
     static let deleteHistoryRecord = Notification.Name("deleteHistoryRecord")
     static let ocrCaptureDidFinish = Notification.Name("ocrCaptureDidFinish")
     static let timerCaptureDidFinish = Notification.Name("timerCaptureDidFinish")
+    /// Closes an open countdown or text selection. Both then finish as usual.
+    static let cancelCapture = Notification.Name("cancelCapture")
 }

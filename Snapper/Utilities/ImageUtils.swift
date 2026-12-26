@@ -1,16 +1,7 @@
 import AppKit
 import ImageIO
-import UniformTypeIdentifiers
 
 enum ImageUtils {
-    private static func identifier(for format: ImageFormat) -> CFString {
-        switch format {
-        case .png: return UTType.png.identifier as CFString
-        case .jpeg: return UTType.jpeg.identifier as CFString
-        case .tiff: return UTType.tiff.identifier as CFString
-        }
-    }
-
     /// Returns false, leaving whatever was at `url`, unless the whole file was
     /// written. ImageIO's own file output can call a cut-off file a success.
     static func save(
@@ -32,9 +23,9 @@ enum ImageUtils {
     /// point size instead of being treated as twice as large.
     static func encodedData(_ image: CGImage, format: ImageFormat, jpegQuality: Double = 0.9, scale: CGFloat) -> Data? {
         let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(data, identifier(for: format), 1, nil) else { return nil }
+        guard let destination = CGImageDestinationCreateWithData(data, format.contentType.identifier as CFString, 1, nil) else { return nil }
         var properties: [CFString: Any] = [:]
-        if format == .jpeg {
+        if format.hasQuality {
             properties[kCGImageDestinationLossyCompressionQuality] = jpegQuality
         }
         if scale > 0 {

@@ -4,24 +4,27 @@ struct ToolbarView: View {
     @Bindable var canvasState: CanvasState
     let toolManager: ToolManager
     let select: (ToolType) -> Void
+    let showGroup: (ToolGroup?, _ animated: Bool) -> Void
     @State private var showsOptions = false
-
-    private static let primary: [ToolType] = [
-        .textSelect, .arrow, .rectangle, .text, .pencil, .counter, .cover
-    ]
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(Self.primary, id: \.self) { tool in
-                if tool == .arrow { separator }
-                toolButton(tool)
-            }
-            if !Self.primary.contains(toolManager.currentTool) {
-                toolButton(toolManager.currentTool)
-            }
+            toolButton(.textSelect)
+            separator
+            toolButton(.arrow)
+            groupButton(.shapes)
+            toolButton(.text)
+            groupButton(.draw)
+            toolButton(.counter)
+            groupButton(.hide)
+            toolButton(.crop)
+            if toolManager.currentTool == .hand { toolButton(.hand) }
             separator
             if ![.textSelect, .hand, .ocr, .cover, .crop].contains(toolManager.currentTool) {
-                Button { showsOptions.toggle() } label: {
+                Button {
+                    showGroup(nil, true)
+                    showsOptions.toggle()
+                } label: {
                     Image(systemName: "slider.horizontal.3")
                         .frame(width: 34, height: 32)
                 }
@@ -54,16 +57,20 @@ struct ToolbarView: View {
     private func toolButton(_ tool: ToolType) -> some View {
         let active = toolManager.currentTool == tool
         return Button { select(tool) } label: {
-            Image(systemName: tool.iconName)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(active ? Color.white : .primary)
-                .frame(width: 35, height: 32)
-                .background(active ? Color("AccentColor") : .clear, in: RoundedRectangle(cornerRadius: 9))
+            ToolIcon(tool: tool, active: active)
         }
         .buttonStyle(ToolButtonStyle(selected: false))
         .accessibilityLabel(tool.displayName)
         .accessibilityAddTraits(active ? .isSelected : [])
         .help("\(tool.displayName) (\(tool.shortcutKey))")
+    }
+
+    private func groupButton(_ group: ToolGroup) -> some View {
+        let tool = toolManager.tool(for: group)
+        return ToolGroupButton(
+            group: group, tool: tool, active: toolManager.currentTool == tool,
+            isOpen: canvasState.openGroup == group, select: { select(tool) }, show: showGroup
+        )
     }
 }
 

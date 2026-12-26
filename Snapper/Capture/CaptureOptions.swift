@@ -13,6 +13,10 @@ struct CaptureOptions {
     var includeShadow: Bool = true
     var retina2x: Bool = true
     var jpegQuality: Double = 0.9
+    var allDisplays: Bool = false
+    /// For full screen, area and window captures. Text recognition and
+    /// scrolling captures leave it out, where it would only cover things.
+    var includeCursor: Bool = false
 
     static func from(appState: AppState) -> CaptureOptions {
         CaptureOptions(
@@ -27,7 +31,9 @@ struct CaptureOptions {
             filenamePattern: appState.filenamePattern,
             includeShadow: appState.windowCaptureIncludeShadow,
             retina2x: appState.retina2x,
-            jpegQuality: appState.jpegQuality
+            jpegQuality: appState.jpegQuality,
+            allDisplays: appState.captureAllDisplays,
+            includeCursor: appState.includeCursor
         )
     }
 }

@@ -63,6 +63,12 @@ final class ScrollCaptureCoordinator {
         areaSelectorController?.show(freezeScreen: false, showMagnifier: options.showMagnifier)
     }
 
+    /// Does what Escape does: discards everything and ends the session.
+    func cancel() {
+        cancelRequested.set()
+        areaSelectorController?.dismiss()
+    }
+
     func runCaptureSession(
         appKitRect selectedAppKitRect: CGRect,
         primaryScreenMaxY: CGFloat,

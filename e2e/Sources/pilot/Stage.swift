@@ -17,6 +17,7 @@ final class Stage {
     private(set) var log: [String] = []
     private(set) var timings: [String: Double] = [:]
     private var pages: [Process] = []
+    private var endings: [() -> Void] = []
     private let started = Date()
 
     init(snapper: Snapper, folder: URL) throws {
@@ -50,10 +51,13 @@ final class Stage {
     }
 
     /// Opens the test page, or a page of text, and waits until it is in front.
-    func openPage(_ frame: CGRect, text: [String] = []) throws {
+    func openPage(_ frame: CGRect, text: [String] = [], shadow: Bool = false, hidesMenuBar: Bool = false) throws {
         let page = Process()
         page.executableURL = Bundle.main.executableURL
         page.arguments = ["page", "\(Int(frame.minX)),\(Int(frame.minY)),\(Int(frame.width)),\(Int(frame.height))"] + text
+        page.environment = ProcessInfo.processInfo.environment.merging(["PILOT_KEYS": keysFile.path]) { $1 }
+        if shadow { page.environment?["PAGE_SHADOW"] = "1" }
+        if hidesMenuBar { page.environment?["PAGE_HIDES_MENU_BAR"] = "1" }
         try page.run()
         pages.append(page)
         try waitFor("the test page to come to the front", timeout: 10) {
@@ -69,9 +73,17 @@ final class Stage {
         return list?.first { $0[kCGWindowLayer as String] as? Int == 0 }?[kCGWindowOwnerPID as String] as? pid_t
     }
 
+    private var keysFile: URL { folder.appendingPathComponent("keys.txt") }
+
+    /// The codes of the keys that reached the pages so far.
+    var keysOnPage: [Int] {
+        ((try? String(contentsOf: keysFile, encoding: .utf8)) ?? "").split(separator: "\n").compactMap { Int($0) }
+    }
+
     var savedFiles: [URL] {
         ((try? FileManager.default.contentsOfDirectory(at: captures, includingPropertiesForKeys: nil)) ?? [])
-            .filter { !$0.lastPathComponent.hasPrefix(".") }
+            // A save is written under another name first, "….png.sb-…".
+            .filter { !$0.lastPathComponent.hasPrefix(".") && !$0.lastPathComponent.contains(".sb-") }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
 
@@ -83,6 +95,16 @@ final class Stage {
             return file != nil
         }
         return file!
+    }
+
+    /// The picture in a file, which may only just have been written.
+    func pixels(of file: URL) throws -> Pixels {
+        var pixels: Pixels?
+        try waitFor("“\(file.lastPathComponent)” to be a readable picture") {
+            pixels = Pixels(file: file)
+            return pixels != nil
+        }
+        return pixels!
     }
 
     /// Fails unless the image is exactly the page at `origin`.
@@ -100,7 +122,11 @@ final class Stage {
         throw Failure("\(what) has \(wrong) of \(pixels.width * pixels.height) pixels wrong")
     }
 
+    /// Runs after the failure picture is taken, unlike a journey's `defer`.
+    func whenDone(_ action: @escaping () -> Void) { endings.append(action) }
+
     func close() {
+        endings.forEach { $0() }
         pages.forEach { $0.terminate() }
         snapper.kill()
     }

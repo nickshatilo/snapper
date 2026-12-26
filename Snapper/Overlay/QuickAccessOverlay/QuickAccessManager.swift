@@ -11,6 +11,14 @@ final class QuickAccessManager {
     private(set) var unsavedNoticeCount = 0
     private(set) var isSavingAll = false
     var screen: NSScreen? { panel?.screen }
+    /// Whether key presses go to the thumbnails.
+    private(set) var hasKeyboard = false
+    /// Someone asked for that, whether or not they navigate by keyboard
+    /// everywhere, so a thumbnail has to accept it.
+    private(set) var isKeyboardInvited = false
+    private(set) static var isShowingThumbnails = false {
+        didSet { NotificationCenter.default.post(name: .thumbnailsShownOrHidden, object: nil) }
+    }
 
     private struct PendingSave {
         /// What the user asked for meanwhile.
@@ -26,6 +34,18 @@ final class QuickAccessManager {
     /// two saves running.
     @ObservationIgnored private var pendingSaves: [UUID: PendingSave] = [:]
     @ObservationIgnored private var saveAllCompletion: (() -> Void)?
+    /// Runs only while a thumbnail is waiting to close.
+    @ObservationIgnored private(set) var autoCloseTimer: Timer?
+    /// When each thumbnail closes, unless it is used before.
+    @ObservationIgnored private var closeTimes: [UUID: TimeInterval] = [:]
+    @ObservationIgnored private var uses: Set<Use> = []
+    /// Drags out whose temporary file an app may still read.
+    @ObservationIgnored private var drags: [CaptureDrag] = []
+    @ObservationIgnored private var startingDrag: (drag: CaptureDrag, item: NSPasteboardItem)?
+    /// Long enough to finish and send a form or a message.
+    private static let dragLifetime: TimeInterval = 60 * 60
+    /// Stands still while the Mac sleeps.
+    @ObservationIgnored private let now: () -> TimeInterval
     private let thumbnailWidth: CGFloat = 240
     private let thumbnailMaxHeight: CGFloat = 170
     private let thumbnailHorizontalInset: CGFloat = 8
@@ -35,13 +55,15 @@ final class QuickAccessManager {
     private let maxCaptures = 20
     static let noticeHeight: CGFloat = 64
 
-    init(appState: AppState) {
+    init(appState: AppState, now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.appState = appState
+        self.now = now
         observeCaptures()
         observeLayoutChanges()
     }
 
     deinit {
+        autoCloseTimer?.invalidate()
         for token in observerTokens {
             NotificationCenter.default.removeObserver(token)
         }
@@ -77,6 +99,131 @@ final class QuickAccessManager {
             self?.updatePanelLayout(animated: true)
         }
         observerTokens.append(screenToken)
+
+        let autoCloseToken = NotificationCenter.default.addObserver(
+            forName: .thumbnailAutoCloseChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.restartAutoClose()
+        }
+        observerTokens.append(autoCloseToken)
+
+        observerTokens.append(NotificationCenter.default.addObserver(
+            forName: .goToThumbnail, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self, let panel = self.panel else { return }
+            self.isKeyboardInvited = true
+            panel.takeKeyboard()
+        })
+
+        for (name, isOpen) in [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)] {
+            observerTokens.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.setUse(.menu, isOpen)
+            })
+        }
+    }
+
+    /// What keeps thumbnails open. When the last one ends, all of them wait the
+    /// full time again: closing another would move the one just used.
+    enum Use: Hashable {
+        case hover(UUID), focus(UUID), drag, menu, savePanel, saveAll
+    }
+
+    func setUse(_ use: Use, _ isOn: Bool) {
+        // A thumbnail on its way out can still see the mouse.
+        if isOn, case .hover(let id) = use, !captures.contains(where: { $0.id == id }) { return }
+        guard isOn ? uses.insert(use).inserted : uses.remove(use) != nil else { return }
+        if uses.isEmpty { restartAutoClose() } else { scheduleAutoClose() }
+    }
+
+    private func restartAutoClose() {
+        closeTimes = [:]
+        captures.forEach(startAutoClose(of:))
+        scheduleAutoClose()
+    }
+
+    /// Does nothing for a capture that is still being saved or is the only
+    /// copy. Being saved later starts its wait.
+    private func startAutoClose(of capture: QuickAccessCapture) {
+        let seconds = appState.thumbnailAutoCloseSeconds
+        guard seconds > 0, canClose(capture) else { return }
+        closeTimes[capture.id] = now() + TimeInterval(seconds)
+    }
+
+    private func canClose(_ capture: QuickAccessCapture) -> Bool {
+        pendingSaves[capture.recordID] == nil && !capture.isOnlyCopy
+    }
+
+    private func scheduleAutoClose() {
+        autoCloseTimer?.invalidate()
+        autoCloseTimer = nil
+        closeTimes = closeTimes.filter { id, _ in captures.contains { $0.id == id } }
+        guard uses.isEmpty, let next = closeTimes.values.min() else { return }
+        autoCloseTimer = .scheduledTimer(withTimeInterval: max(0, next - now()), repeats: false) { [weak self] _ in
+            self?.closeDueThumbnails()
+        }
+    }
+
+    func closeDueThumbnails() {
+        guard uses.isEmpty else { return }
+        let due = captures.filter { closeTimes[$0.id] ?? .infinity <= now() }
+        for capture in due {
+            closeTimes[capture.id] = nil
+            // Its file may have gone since the wait began.
+            if canClose(capture) { removeCapture(capture.id) }
+        }
+        scheduleAutoClose()
+    }
+
+    // MARK: Dragging out
+
+    /// Gets a drag of the capture ready. Returns false if there is nothing
+    /// left to drag.
+    func prepareDrag(_ capture: QuickAccessCapture) -> Bool {
+        drags.removeAll(where: \.isExpired)
+        // The view may still hold the capture as it was before its save ended.
+        let capture = captures.first { $0.id == capture.id } ?? capture
+        let format = appState.imageFormat
+        let drag = drags.first { $0.recordID == capture.recordID && $0.format == format }
+            ?? CaptureDrag(capture, format: format, quality: appState.jpegQuality) { [weak self] in
+                self?.captures.first { $0.id == capture.id }
+            }
+        guard let item = drag.pasteboardItem() else {
+            startingDrag = nil
+            return false
+        }
+        startingDrag = (drag, item)
+        return true
+    }
+
+    private func startDrag() {
+        setUse(.drag, true)
+        guard let drag = startingDrag?.drag else { return }
+        if !drags.contains(where: { $0 === drag }) { drags.append(drag) }
+        // Nothing is on disk yet, so whoever asks would wait for all of it.
+        if pendingSaves[drag.recordID] != nil { drag.startWriting() }
+    }
+
+    private func endDrag(_ operation: NSDragOperation) {
+        setUse(.drag, false)
+        guard let drag = startingDrag?.drag else { return }
+        startingDrag = nil
+        if !operation.isEmpty {
+            drag.expire(after: Self.dragLifetime)
+        } else if !drag.wasDropped {
+            drag.expire()
+        }
+    }
+
+    /// Call before quitting.
+    func expireDrags() {
+        drags.forEach { $0.expire() }
+        try? FileManager.default.removeItem(at: CaptureDrag.folder)
+    }
+
+    private func expireDrags(of recordID: UUID) {
+        for drag in drags where drag.recordID == recordID { drag.expire() }
     }
 
     func addCapture(_ info: CaptureCompletedInfo) {
@@ -105,6 +252,7 @@ final class QuickAccessManager {
         guard let save = pendingSaves.removeValue(forKey: info.recordID) else { return }
         if let index = captures.firstIndex(where: { $0.recordID == info.recordID }) {
             captures[index].finishSave(info)
+            startAutoClose(of: captures[index])
             trimCaptures()
             updatePanelLayout(animated: true)
         } else if var capture = save.dismissed, info.size == 0 {
@@ -144,6 +292,7 @@ final class QuickAccessManager {
             }
         }
         unsavedNoticeCount = captures.count > maxCaptures ? onlyCopyCount : 0
+        scheduleAutoClose()
     }
 
     /// How many captures would be lost by dropping them, or by quitting.
@@ -155,8 +304,12 @@ final class QuickAccessManager {
             pendingSaves[capture.recordID]?.dismissed = capture
         }
         captures.removeAll { $0.id == id }
+        // A thumbnail that is gone no longer says the mouse left it.
+        setUse(.hover(id), false)
+        setUse(.focus(id), false)
         if captures.isEmpty {
             unsavedNoticeCount = 0
+            scheduleAutoClose()
             hidePanel()
         } else {
             trimCaptures()
@@ -168,6 +321,7 @@ final class QuickAccessManager {
         guard !isSavingAll, let oldest = captures.last(where: \.isOnlyCopy) else { return }
         removeCapture(oldest.id)
         pendingSaves[oldest.recordID]?.dismissed = nil
+        expireDrags(of: oldest.recordID)
         NotificationCenter.default.post(name: .deleteHistoryRecord, object: oldest.recordID)
     }
 
@@ -213,6 +367,7 @@ final class QuickAccessManager {
                 return
             }
             self?.removeCapture(capture.id)
+            self?.expireDrags(of: capture.recordID)
             NotificationCenter.default.post(name: .deleteHistoryRecord, object: capture.recordID)
         }
     }
@@ -223,6 +378,7 @@ final class QuickAccessManager {
     func markSaved(id: UUID, as file: SavedFile) {
         guard let index = captures.firstIndex(where: { $0.id == id }) else { return }
         captures[index].file = file
+        startAutoClose(of: captures[index])
         trimCaptures()
         updatePanelLayout(animated: true)
     }
@@ -233,12 +389,14 @@ final class QuickAccessManager {
         // The overlay is a non-activating panel; without activating the app
         // the save panel can open behind the frontmost app's windows.
         NSApp.activate(ignoringOtherApps: true)
+        setUse(.savePanel, true)
+        defer { setUse(.savePanel, false) }
         let panel = NSSavePanel()
-        panel.allowedContentTypes = [.png, .jpeg, .tiff]
+        panel.allowedContentTypes = ImageFormat.allCases.map(\.contentType)
         panel.nameFieldStringValue = capture.defaultSaveName
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
-        guard let file = Self.write(image, to: url, scale: capture.scale) else {
+        guard let file = Self.write(image, to: url, scale: capture.scale, quality: appState.jpegQuality) else {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "Save Failed"
@@ -255,7 +413,9 @@ final class QuickAccessManager {
     func saveAllUnsaved() async {
         guard !isSavingAll else { return }
         isSavingAll = true
+        setUse(.saveAll, true)
         let directory = appState.saveDirectory
+        let quality = appState.jpegQuality
         var failures = 0
         for (id, recordID) in captures.reversed().filter(\.isOnlyCopy).map({ ($0.id, $0.recordID) }) {
             // Its history copy may still be being written.
@@ -271,7 +431,7 @@ final class QuickAccessManager {
             pendingSaves[recordID] = PendingSave()
             let file = await Task.detached(priority: .userInitiated) { () -> SavedFile? in
                 guard let url = FileManager.default.reserveUniqueURL(for: proposedURL) else { return nil }
-                guard let file = Self.write(image, to: url, scale: capture.scale) else {
+                guard let file = Self.write(image, to: url, scale: capture.scale, quality: quality) else {
                     // Don't leave the empty placeholder behind.
                     try? FileManager.default.removeItem(at: url)
                     return nil
@@ -288,6 +448,7 @@ final class QuickAccessManager {
         }
         isSavingAll = false
         trimCaptures()
+        setUse(.saveAll, false)
         updatePanelLayout(animated: true)
         if failures > 0 {
             // Not an alert: a modal one here would block the main queue, and
@@ -311,9 +472,9 @@ final class QuickAccessManager {
     }
 
     /// Returns nil if the file couldn't be written.
-    private static func write(_ image: CGImage, to url: URL, scale: CGFloat) -> SavedFile? {
-        let format = EditorExporter.format(forPathExtension: url.pathExtension)
-        guard ImageUtils.save(image, to: url, format: format, scale: scale) else { return nil }
+    private static func write(_ image: CGImage, to url: URL, scale: CGFloat, quality: Double) -> SavedFile? {
+        let format = ImageFormat(pathExtension: url.pathExtension)
+        guard ImageUtils.save(image, to: url, format: format, jpegQuality: quality, scale: scale) else { return nil }
         return SavedFile(url)
     }
 
@@ -335,9 +496,17 @@ final class QuickAccessManager {
             )
 
             let contentView = QuickAccessOverlayView(manager: self, thumbnailWidth: thumbnailWidth)
-            let hostingView = NSHostingView(rootView: contentView)
+            let hostingView = QuickAccessHostingView(rootView: contentView)
+            hostingView.dragItem = { [weak self] in self?.startingDrag?.item }
+            hostingView.onDragStart = { [weak self] in self?.startDrag() }
+            hostingView.onDragEnd = { [weak self] in self?.endDrag($0) }
             panel.contentView = hostingView
+            panel.onKeyChange = { [weak self] isKey in
+                self?.hasKeyboard = isKey
+                if !isKey { self?.isKeyboardInvited = false }
+            }
             self.panel = panel
+            Self.isShowingThumbnails = true
         }
 
         let shouldAnimate = panel?.isVisible == true
@@ -348,6 +517,9 @@ final class QuickAccessManager {
     private func hidePanel() {
         panel?.orderOut(nil)
         panel = nil
+        hasKeyboard = false
+        isKeyboardInvited = false
+        Self.isShowingThumbnails = false
     }
 
     private func updatePanelLayout(animated: Bool) {
@@ -413,6 +585,10 @@ final class QuickAccessManager {
         let imageHeight = min(thumbnailMaxHeight, max(56, rawHeight))
         return imageHeight + thumbnailVerticalInset
     }
+}
+
+extension Notification.Name {
+    static let thumbnailAutoCloseChanged = Notification.Name("thumbnailAutoCloseChanged")
 }
 
 /// The path can be reused while a Quick Access thumbnail is still visible.
@@ -482,11 +658,13 @@ struct QuickAccessCapture: Identifiable {
 
     /// Named after when the capture was taken, not when it is saved, in the
     /// same shape as the default automatic file name.
-    var defaultSaveName: String {
+    var defaultSaveName: String { Self.saveName(for: timestamp) + ".png" }
+
+    static func saveName(for timestamp: Date) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
-        return "Snapper \(formatter.string(from: timestamp)).png"
+        return "Snapper \(formatter.string(from: timestamp))"
     }
 
     /// Never trash a newer capture (or another document) at a reused path.

@@ -174,6 +174,12 @@ final class EditorWindowTests: XCTestCase {
         XCTAssertEqual(restored.fontName, "Georgia")
         XCTAssertEqual(restored.fontSize, 33)
         XCTAssertEqual(restored.strokeColor, NSColor.purple.usingColorSpace(.sRGB))
+        // Tools picked in two open editors are both remembered.
+        ToolGroup.remember(.ellipse, in: defaults)
+        ToolGroup.remember(.blur, in: defaults)
+        EditorStyle(ToolManager()).save(to: defaults)
+        EditorStyle.restore(into: restored, from: defaults)
+        XCTAssertEqual(ToolGroup.allCases.map(restored.tool(for:)), [.ellipse, .pencil, .blur])
         let data = try XCTUnwrap(defaults.data(forKey: "editor.drawingStyle"))
         XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("private sample"))
     }

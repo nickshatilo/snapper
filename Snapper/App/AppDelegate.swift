@@ -36,7 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ProcessInfo.processInfo.disableAutomaticTermination("Snapper should stay alive as a menu bar utility.")
 
         // Updates
-        updateManager = UpdateManager()
+        updateManager = UpdateManager(startingUpdater: !appState.isFirstRun)
 
         // Core services
         menuBarController = MenuBarController(appState: appState)
@@ -58,6 +58,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Overlay & Pinned
         quickAccessManager = QuickAccessManager(appState: appState)
+        // A crash leaves the files of earlier drags behind.
+        quickAccessManager?.expireDrags()
         pinnedScreenshotManager = PinnedScreenshotManager(appState: appState)
 
         // History
@@ -94,6 +96,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         hotkeyManager?.start()
         enforceReachability()
+        Automation.shared.start(appState: appState)
+
+        // Not while the Mac may still be starting up.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { historyManager.readMissedText() }
+    }
+
+    /// snapper:// links, Finder's Open With, and files dropped on the app's
+    /// icon. Each takes the URLs that are its own.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        Automation.shared.open(urls)
+        AnnotationEditorWindow.openFiles(urls)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -141,6 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         appState.flushDefaults()
         pinnedScreenshotManager?.flushPendingPersist()
+        quickAccessManager?.expireDrags()
     }
 
     private func applyHistoryRetention() {
@@ -179,6 +193,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showOnboarding() {
         onboardingWindowController = OnboardingWindowController(appState: appState)
         onboardingWindowController?.showWindow(nil)
+        // macOS doesn't always make a reopened app the active one, and setup
+        // would then open behind the window in front.
+        onboardingWindowController?.window?.orderFrontRegardless()
+
+        // On the second launch the updater asks about automatic checks. Setup
+        // can need a relaunch, and that question would land on top of it.
+        var token: NSObjectProtocol?
+        token = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: onboardingWindowController?.window, queue: .main
+        ) { [weak self] _ in
+            token.map(NotificationCenter.default.removeObserver)
+            MainActor.assumeIsolated { self?.updateManager?.start() }
+        }
     }
 
     private func observeNotifications() {
@@ -276,9 +303,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let info = notification.object as? CaptureSavedInfo,
                   let self, let historyManager = self.historyManager else { return }
             // Quick Access may only rely on what history has stored.
-            MainActor.assumeIsolated { self.quickAccessManager?.finishSave(historyManager.captureSaved(info)) }
-            DispatchQueue.global(qos: .utility).async {
-                historyManager.indexText(in: info.result.image, for: info.recordID)
+            MainActor.assumeIsolated {
+                self.quickAccessManager?.finishSave(historyManager.captureSaved(info))
+                historyManager.readText(of: info.recordID)
             }
         }
         observerTokens.append(captureSavedToken)

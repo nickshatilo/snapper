@@ -4,6 +4,7 @@ final class OCRCaptureController {
     private var areaSelectorController: AreaSelectorWindowController?
     private let captureService = ScreenCaptureService()
     private var observerTokens: [NSObjectProtocol] = []
+    private var reading: Task<Void, Never>?
 
     init() {
         let token = NotificationCenter.default.addObserver(
@@ -15,6 +16,10 @@ final class OCRCaptureController {
             self?.start(options: options)
         }
         observerTokens.append(token)
+        observerTokens.append(NotificationCenter.default.addObserver(forName: .cancelCapture, object: nil, queue: .main) { [weak self] _ in
+            self?.areaSelectorController?.dismiss()
+            self?.reading?.cancel()
+        })
     }
 
     deinit {
@@ -27,7 +32,8 @@ final class OCRCaptureController {
         case failed, empty, clipboardChanged, copy(String)
 
         init(text: String?, initialChangeCount: Int, currentChangeCount: Int) {
-            guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+            // Never trimmed: spaces in a code can be part of it.
+            guard let text else {
                 self = .failed
                 return
             }
@@ -59,7 +65,7 @@ final class OCRCaptureController {
             // Convert on the main thread; the task below runs off it.
             let cgRect = CoordinateSpace.appKitToCG(rect)
 
-            Task {
+            self.reading = Task {
                 let image: CGImage
                 do {
                     if let frozenImage = selection.frozenImage {
@@ -71,9 +77,11 @@ final class OCRCaptureController {
                         )
                     }
                 } catch {
+                    let isCancelled = Task.isCancelled
                     await MainActor.run {
-                        NotificationCenter.default.post(name: .ocrCaptureDidFinish, object: nil)
+                        NotificationCenter.default.post(name: .ocrCaptureDidFinish, object: CaptureRequest.Outcome.failed(error))
                     }
+                    if isCancelled { return }
                     if let captureError = error as? CaptureError, captureError == .permissionDenied {
                         await MainActor.run {
                             PermissionChecker.promptForScreenRecordingInSettings()
@@ -94,13 +102,23 @@ final class OCRCaptureController {
                     selection.focusRestorer?.restore()
                 }
 
-                let recognized = try? await TextRecognitionService.recognizeText(in: image)
+                async let foundCodes = Task.detached(priority: .userInitiated) {
+                    (try? RecognizedCode.find(in: image)) ?? []
+                }.value
+                let blocks = try? await TextRecognitionService.recognizeTextBlocks(in: image)
+                let codes = await foundCodes
+                let content = blocks == nil && codes.isEmpty ? nil : CopiedContent(blocks: blocks ?? [], codes: codes)
 
+                let isCancelled = Task.isCancelled
                 await MainActor.run {
+                    guard !isCancelled else {
+                        NotificationCenter.default.post(name: .ocrCaptureDidFinish, object: nil)
+                        return
+                    }
                     let center = CGPoint(x: rect.midX, y: rect.midY)
                     let screen = NSScreen.screens.first { $0.frame.contains(center) }
                     switch RecognitionOutcome(
-                        text: recognized,
+                        text: content?.text,
                         initialChangeCount: initialChangeCount,
                         currentChangeCount: NSPasteboard.general.changeCount
                     ) {
@@ -111,11 +129,18 @@ final class OCRCaptureController {
                     case .clipboardChanged:
                         PasteboardHelper.showStatus("Kept newer clipboard item", systemImage: "clipboard", on: screen)
                     case .copy(let text):
-                        if !PasteboardHelper.copyText(text, showsConfirmation: true, confirmationScreen: screen) {
+                        // A link is only ever copied. What a code says to open can't be trusted.
+                        if PasteboardHelper.copyText(text) {
+                            PasteboardHelper.showStatus(
+                                content?.message ?? "Copied", systemImage: "checkmark.circle.fill", on: screen
+                            )
+                        } else {
                             PasteboardHelper.showStatus("Couldn’t copy text", systemImage: "exclamationmark.triangle", on: screen)
                         }
                     }
-                    NotificationCenter.default.post(name: .ocrCaptureDidFinish, object: nil)
+                    NotificationCenter.default.post(
+                        name: .ocrCaptureDidFinish, object: CaptureRequest.Outcome.text(content?.text ?? "")
+                    )
                 }
             }
         }

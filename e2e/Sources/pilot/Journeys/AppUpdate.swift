@@ -114,7 +114,7 @@ extension Journey {
         try allowIfAsked(stage)
         try stage.captureArea(area)
         let picture = try stage.nextSavedFile(after: [text])
-        try stage.expectPage(Pixels(file: picture)!, at: origin, size: area.size, what: "The released Snapper's capture")
+        try stage.expectPage(stage.pixels(of: picture), at: origin, size: area.size, what: "The released Snapper's capture")
         try waitFor("History to hold both captures") { app.capturesInHistory() == 2 }
         return picture
     }
@@ -143,7 +143,7 @@ extension Journey {
             file.lastPathComponent.hasPrefix("Kept ") && file.pathExtension == "tiff",
             "The update forgot the file name or format: \(file.lastPathComponent)"
         )
-        try stage.expectPage(Pixels(file: file)!, at: origin, size: area.size, what: "A capture after the update")
+        try stage.expectPage(stage.pixels(of: file), at: origin, size: area.size, what: "A capture after the update")
         try waitFor("the thumbnail") { app.thumbnails != nil }
         let windows = app.windows.count
         Input.press(kVK_ANSI_F, [.maskControl, .maskAlternate])

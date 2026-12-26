@@ -90,6 +90,9 @@ final class WindowSelectorController {
                 defer: false,
                 screen: screen
             )
+            // AppKit counts `contentRect` from the corner of `screen`, which puts it
+            // off any display but the main one.
+            window.setFrame(screen.frame, display: false)
             window.level = .init(rawValue: Int(CGWindowLevelForKey(.maximumWindow)) - 1)
             window.isOpaque = false
             window.backgroundColor = NSColor.black.withAlphaComponent(0.01)
@@ -110,7 +113,7 @@ final class WindowSelectorController {
 
         // Without activation, Escape and mouse-moved events go to the previously
         // frontmost app and the local monitor never sees them.
-        NSApp.activate(ignoringOtherApps: true)
+        focusRestorer?.takeFocus()
         updateHighlight(at: NSEvent.mouseLocation)
     }
 
@@ -177,6 +180,11 @@ final class WindowSelectorController {
             }
             self.completion(result)
         }
+    }
+
+    /// Does what Escape does.
+    func dismiss() {
+        finish(with: nil)
     }
 
     func close() {

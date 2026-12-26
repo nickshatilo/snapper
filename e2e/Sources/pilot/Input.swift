@@ -58,10 +58,25 @@ enum Input {
         }
     }
 
+    static func rightClick(_ point: CGPoint) {
+        move(to: point)
+        pause(0.05)
+        mouse(.rightMouseDown, point, button: .right)
+        pause(0.03)
+        mouse(.rightMouseUp, point, button: .right)
+    }
+
+    /// Turns the wheel where the mouse is. Below zero shows what is further down.
+    static func scroll(_ points: Int32) {
+        CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 1, wheel1: points, wheel2: 0, wheel3: 0)?
+            .post(tap: .cghidEventTap)
+    }
+
     /// Drags in steps, as a hand does; `hold` waits before letting go, which
-    /// drops into other apps need. Returns when the button was released.
+    /// drops into other apps need. `option` holds that key while letting go.
+    /// Returns when the button was released.
     @discardableResult
-    static func drag(from start: CGPoint, to end: CGPoint, steps: Int = 20, hold: Double = 0.05) -> Date {
+    static func drag(from start: CGPoint, to end: CGPoint, steps: Int = 20, hold: Double = 0.05, option: Bool = false) -> Date {
         move(to: start)
         pause(0.1)
         mouse(.leftMouseDown, start)
@@ -74,9 +89,23 @@ enum Input {
             ))
             pause(0.012)
         }
+        if option { post(kVK_Option, down: true, .maskAlternate) }
         pause(hold)
+        mouse(.leftMouseUp, end, flags: option ? .maskAlternate : [])
+        let released = Date()
+        if option { post(kVK_Option, down: false, []) }
+        return released
+    }
+
+    /// Drags so fast that the last stretch comes only with letting go.
+    static func flick(from start: CGPoint, to end: CGPoint) {
+        move(to: start)
+        pause(0.1)
+        mouse(.leftMouseDown, start)
+        pause(0.05)
+        mouse(.leftMouseDragged, CGPoint(x: ((start.x + end.x) / 2).rounded(), y: ((start.y + end.y) / 2).rounded()))
         mouse(.leftMouseUp, end)
-        return Date()
+        pause(0.05)
     }
 
     static func pause(_ seconds: Double) { usleep(useconds_t(seconds * 1_000_000)) }
@@ -89,9 +118,12 @@ enum Input {
         pause(0.01)
     }
 
-    private static func mouse(_ type: CGEventType, _ point: CGPoint, clicks: Int = 1) {
-        let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+    private static func mouse(
+        _ type: CGEventType, _ point: CGPoint, clicks: Int = 1, button: CGMouseButton = .left, flags: CGEventFlags = []
+    ) {
+        let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button)
         event?.setIntegerValueField(.mouseEventClickState, value: Int64(clicks))
+        event?.flags.formUnion(flags)
         event?.post(tap: .cghidEventTap)
     }
 }

@@ -58,7 +58,7 @@ final class ScreenCaptureService {
 
     /// Captures every display separately at its native scale, e.g. as the
     /// frozen backdrop for area selection.
-    func captureDisplaySnapshots() async throws -> [DisplaySnapshot] {
+    func captureDisplaySnapshots(showsCursor: Bool = false) async throws -> [DisplaySnapshot] {
         try ensureScreenCapturePermission()
         let content = try await fetchShareableContent()
         guard !content.displays.isEmpty else {
@@ -75,7 +75,7 @@ final class ScreenCaptureService {
             let config = SCStreamConfiguration()
             config.width = max(1, Int(CGFloat(display.width) * scale))
             config.height = max(1, Int(CGFloat(display.height) * scale))
-            config.showsCursor = false
+            config.showsCursor = showsCursor
             config.captureResolution = .best
 
             let image = try await SCScreenshotManager.captureImage(
@@ -88,10 +88,30 @@ final class ScreenCaptureService {
         return snapshots
     }
 
-    func captureAllDisplays(retinaScale: Bool = true) async throws -> MultiDisplayCapture {
+    /// Captures the display `point` is on, or all of them in one picture
+    /// without a point.
+    func captureFullscreen(
+        at point: CGPoint?,
+        retinaScale: Bool = true,
+        showsCursor: Bool = false
+    ) async throws -> MultiDisplayCapture {
         try ensureScreenCapturePermission()
         let content = try await fetchShareableContent()
-        return try await captureDisplays(content.displays, in: content, retinaScale: retinaScale)
+        var displays = content.displays
+        if let point, let index = Self.displayIndex(at: point, in: displays.map(displayRect)) {
+            displays = [displays[index]]
+        }
+        return try await captureDisplays(displays, in: content, retinaScale: retinaScale, showsCursor: showsCursor)
+    }
+
+    /// The display `point` is on, or the nearest one: at the very edge the
+    /// mouse can be reported just outside of them all.
+    static func displayIndex(at point: CGPoint, in frames: [CGRect]) -> Int? {
+        func distance(_ frame: CGRect) -> CGFloat {
+            hypot(max(frame.minX - point.x, 0, point.x - frame.maxX), max(frame.minY - point.y, 0, point.y - frame.maxY))
+        }
+        return frames.firstIndex { $0.contains(point) }
+            ?? frames.indices.min { distance(frames[$0]) < distance(frames[$1]) }
     }
 
     struct WindowCapture {
@@ -100,14 +120,14 @@ final class ScreenCaptureService {
         let scale: CGFloat
     }
 
-    func captureWindow(_ window: SCWindow, retinaScale: Bool = true, includeShadow: Bool = true) async throws -> WindowCapture {
+    func captureWindow(
+        _ window: SCWindow,
+        retinaScale: Bool = true,
+        includeShadow: Bool = true,
+        showsCursor: Bool = false
+    ) async throws -> WindowCapture {
         try ensureScreenCapturePermission()
         let filter = SCContentFilter(desktopIndependentWindow: window)
-        let config = SCStreamConfiguration()
-        // With shadows, the captured content is larger than the window frame;
-        // sizing the output to the frame would squeeze window + shadow into it.
-        // `filter.contentRect` covers the full content (points), and
-        // `pointPixelScale` is the native pixel density for it.
         let filterScale = CGFloat(filter.pointPixelScale)
         let nativeScale: CGFloat
         if filterScale > 0 {
@@ -116,25 +136,164 @@ final class ScreenCaptureService {
             let content = try await fetchShareableContent()
             nativeScale = displayScale(for: window.frame, in: content)
         }
-        let scale = retinaScale ? nativeScale : 1.0
-        let contentSize = includeShadow && !filter.contentRect.isEmpty
-            ? filter.contentRect.size
-            : window.frame.size
-        config.width = max(1, Int((contentSize.width * scale).rounded()))
-        config.height = max(1, Int((contentSize.height * scale).rounded()))
-        config.showsCursor = false
-        config.captureResolution = .best
-        config.shouldBeOpaque = false
-        config.ignoreShadowsSingleWindow = !includeShadow
 
+        // macOS squeezes the window, its shadow and the cursor into the size
+        // asked for, so that has to be exactly theirs.
+        var extent = WindowExtent(size: window.frame.size, visible: .null, hasShadow: false)
+        if includeShadow || showsCursor {
+            extent = try await measure(filter, size: window.frame.size, scale: nativeScale, shadow: includeShadow)
+        }
+        let scale = retinaScale ? nativeScale : 1.0
+        if showsCursor, let image = try await captureWithCursor(
+            filter, frame: window.frame, extent: extent, nativeScale: nativeScale, scale: scale
+        ) {
+            return WindowCapture(image: image, scale: scale)
+        }
         let image = try await SCScreenshotManager.captureImage(
-            contentFilter: filter,
-            configuration: config
+            contentFilter: filter, configuration: Self.windowConfiguration(size: extent.size, scale: scale, shadow: extent.hasShadow)
         )
         return WindowCapture(image: image, scale: scale)
     }
 
-    func captureRect(_ rect: CGRect, retinaScale: Bool = true) async throws -> CGImage {
+    private struct WindowExtent {
+        /// With the shadow, in points.
+        var size: CGSize
+        /// The part that isn't transparent, in pixels at the native scale.
+        var visible: CGRect
+        var hasShadow: Bool
+    }
+
+    private static func windowConfiguration(size: CGSize, scale: CGFloat, shadow: Bool) -> SCStreamConfiguration {
+        let config = SCStreamConfiguration()
+        config.width = max(1, Int((size.width * scale).rounded()))
+        config.height = max(1, Int((size.height * scale).rounded()))
+        config.showsCursor = false
+        config.captureResolution = .best
+        config.shouldBeOpaque = false
+        config.ignoreShadowsSingleWindow = !shadow
+        // Keeps the part of a shadow that is past the edge of the screen.
+        config.ignoreGlobalClipSingleWindow = true
+        return config
+    }
+
+    /// ScreenCaptureKit doesn't say how large a shadow is (`contentRect` leaves
+    /// it out), so compare the window with and without it.
+    private func measure(
+        _ filter: SCContentFilter, size: CGSize, scale: CGFloat, shadow: Bool
+    ) async throws -> WindowExtent {
+        var extent = WindowExtent(size: size, visible: .null, hasShadow: false)
+        let plain = try await SCScreenshotManager.captureImage(
+            contentFilter: filter, configuration: Self.windowConfiguration(size: size, scale: scale, shadow: false)
+        )
+        guard let window = Self.visibleBounds(of: plain) else { return extent }
+        extent.visible = window
+        guard shadow else { return extent }
+
+        // Now and then macOS enlarges the picture to fill the output, though it
+        // isn't asked to. Try again then, and with more room for a huge shadow.
+        for room in [100, 100, 100, 300] as [CGFloat] {
+            let padded = CGSize(width: size.width + 2 * room, height: size.height + 2 * room)
+            let image = try await SCScreenshotManager.captureImage(
+                contentFilter: filter, configuration: Self.windowConfiguration(size: padded, scale: scale, shadow: true)
+            )
+            if let whole = Self.visibleBounds(of: image),
+               let pixels = Self.shadowSpread(window: window, withShadow: whole, room: room * scale) {
+                let spread = (pixels / scale).rounded()
+                return WindowExtent(
+                    size: CGSize(width: size.width + 2 * spread, height: size.height + 2 * spread),
+                    visible: whole, hasShadow: true
+                )
+            }
+        }
+        return extent
+    }
+
+    /// A cursor that reaches past the window counts as part of it. So leave
+    /// room for that, and cut out the window's own part.
+    private func captureWithCursor(
+        _ filter: SCContentFilter, frame: CGRect, extent: WindowExtent, nativeScale: CGFloat, scale: CGFloat
+    ) async throws -> CGImage? {
+        guard !extent.visible.isNull else { return nil }
+        let room: CGFloat = 200
+        let config = Self.windowConfiguration(
+            size: CGSize(width: extent.size.width + room, height: extent.size.height + room),
+            scale: nativeScale, shadow: extent.hasShadow
+        )
+        config.showsCursor = true
+        let pointer = CGEvent(source: nil)?.location ?? CGPoint(x: frame.maxX, y: frame.maxY)
+        for _ in 0..<4 {
+            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            guard let whole = Self.visibleBounds(of: image),
+                  let origin = Self.windowOrigin(
+                      visible: extent.visible, withCursor: whole, room: room * nativeScale,
+                      cursorIsLeft: pointer.x < frame.midX, cursorIsAbove: pointer.y < frame.midY
+                  ) else { continue }
+            let size = CGSize(width: (extent.size.width * scale).rounded(), height: (extent.size.height * scale).rounded())
+            return Self.cut(
+                CGRect(origin: origin, size: CGSize(width: extent.size.width * nativeScale, height: extent.size.height * nativeScale)),
+                from: image, size: size
+            )
+        }
+        return nil
+    }
+
+    /// Where the window starts in a picture with room for the cursor, in
+    /// pixels. A cursor that reaches past the left or top moves the window by
+    /// that much, which shows at the far side. One that reaches past the right
+    /// or bottom moves nothing. `nil` if macOS enlarged the picture.
+    static func windowOrigin(
+        visible: CGRect, withCursor whole: CGRect, room: CGFloat, cursorIsLeft: Bool, cursorIsAbove: Bool
+    ) -> CGPoint? {
+        let right = whole.maxX - visible.maxX, down = whole.maxY - visible.maxY
+        guard max(right, down) < room * 0.75 else { return nil }
+        return CGPoint(x: cursorIsLeft ? max(0, right) : 0, y: cursorIsAbove ? max(0, down) : 0)
+    }
+
+    /// Copies a part, counting down from the top, without keeping the rest.
+    private static func cut(_ part: CGRect, from image: CGImage, size: CGSize) -> CGImage? {
+        guard let cropped = image.cropping(to: part), let context = CGContext(
+            data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+            space: ImageUtils.outputColorSpace(for: [image]), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(cropped, in: CGRect(origin: .zero, size: size))
+        return context.makeImage()
+    }
+
+    /// macOS leaves as much room for the shadow on the left as on the right,
+    /// and puts the picture at the top left. So the middle of what is visible
+    /// moves by the spread, even if the window's own edges are transparent.
+    /// All in pixels; `nil` if the picture fills its room, so its scale is off.
+    static func shadowSpread(window: CGRect, withShadow whole: CGRect, room: CGFloat) -> CGFloat? {
+        let across = whole.midX - window.midX, down = whole.midY - window.midY
+        guard min(across, down) >= 0, max(across, down) < room - 2 else { return nil }
+        // The faintest pixels can be missing on one side, which adds a half.
+        return min(across, down)
+    }
+
+    /// The part of an image that isn't fully transparent, in pixels counting
+    /// down from the top.
+    static func visibleBounds(of image: CGImage) -> CGRect? {
+        let width = image.width, height = image.height
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue
+        ) else { return nil }
+        context.setBlendMode(.copy)
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let alpha = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+
+        // From each side inwards, so an ordinary window takes a few lines.
+        func rowIsVisible(_ y: Int) -> Bool { (0..<width).contains { alpha[y * width + $0] > 0 } }
+        guard let top = (0..<height).first(where: rowIsVisible),
+              let bottom = (0..<height).last(where: rowIsVisible) else { return nil }
+        func columnIsVisible(_ x: Int) -> Bool { (top...bottom).contains { alpha[$0 * width + x] > 0 } }
+        guard let left = (0..<width).first(where: columnIsVisible),
+              let right = (0..<width).last(where: columnIsVisible) else { return nil }
+        return CGRect(x: left, y: top, width: right - left + 1, height: bottom - top + 1)
+    }
+
+    func captureRect(_ rect: CGRect, retinaScale: Bool = true, showsCursor: Bool = false) async throws -> CGImage {
         try ensureScreenCapturePermission()
         let content = try await fetchShareableContent()
         let intersectingDisplays = content.displays.filter {
@@ -143,11 +302,12 @@ final class ScreenCaptureService {
 
         if intersectingDisplays.count > 1 {
             return try await captureDisplays(
-                intersectingDisplays, in: content, retinaScale: retinaScale, selection: rect
+                intersectingDisplays, in: content, retinaScale: retinaScale, showsCursor: showsCursor, selection: rect
             ).image
         }
 
         let context = try await prepareRectCapture(for: rect, content: content, retinaScale: retinaScale)
+        context.configuration.showsCursor = showsCursor
         return try await captureRect(rect, using: context)
     }
 
@@ -243,6 +403,7 @@ final class ScreenCaptureService {
         _ displays: [SCDisplay],
         in content: SCShareableContent,
         retinaScale: Bool,
+        showsCursor: Bool,
         selection: CGRect? = nil
     ) async throws -> MultiDisplayCapture {
         guard !displays.isEmpty else {
@@ -260,7 +421,7 @@ final class ScreenCaptureService {
             let config = SCStreamConfiguration()
             config.width = max(1, Int(frame.width * scale))
             config.height = max(1, Int(frame.height * scale))
-            config.showsCursor = false
+            config.showsCursor = showsCursor
             config.captureResolution = .best
 
             let image = try await SCScreenshotManager.captureImage(

@@ -17,11 +17,23 @@ enum Constants {
         static let freezeScreen = "freezeScreen"
         static let retina2x = "retina2x"
         static let overlayCorner = "overlayCorner"
+        static let thumbnailAutoCloseSeconds = "thumbnailAutoCloseSeconds"
         static let historyRetentionDays = "historyRetentionDays"
         static let defaultPinnedOpacity = "defaultPinnedOpacity"
         static let pinnedScreenshots = "pinnedScreenshots"
         static let windowCaptureIncludeShadow = "windowCaptureIncludeShadow"
         static let hotkeyBindings = "hotkeyBindings"
+        /// What versions before `captureAllDisplays` could have stored.
+        static let olderSettings = [
+            hasLaunchedBefore, menuBarVisible, launchAtLogin, captureSound, captureSoundName, copyToClipboard,
+            saveToFile, saveDirectory, imageFormat, jpegQuality, filenamePattern, showMagnifier, freezeScreen,
+            retina2x, overlayCorner, historyRetentionDays, defaultPinnedOpacity, pinnedScreenshots,
+            windowCaptureIncludeShadow, hotkeyBindings, "fileNameCounter",
+        ]
+        static let captureAllDisplays = "captureAllDisplays"
+        static let includeCursor = "includeCursor"
+        static let lastArea = "lastArea"
+        static let hasRepeatedArea = "hasRepeatedArea"
     }
 
     enum Defaults {

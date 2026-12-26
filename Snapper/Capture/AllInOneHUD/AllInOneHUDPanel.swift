@@ -69,7 +69,7 @@ final class AllInOneHUDPanel {
         newPanel.backgroundColor = .clear
         newPanel.contentView = hostingView
 
-        newPanel.makeKeyAndOrderFront(nil)
+        newPanel.takeKeyboard()
         panel = newPanel
     }
 
@@ -82,8 +82,7 @@ final class AllInOneHUDPanel {
     }
 }
 
-private final class AllInOneHUDNSPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
+private final class AllInOneHUDNSPanel: FloatingPanel {
     var onKey: ((NSEvent) -> Bool)?
     var onCancel: (() -> Void)?
 

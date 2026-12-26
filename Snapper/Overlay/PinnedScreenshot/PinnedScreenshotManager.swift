@@ -7,9 +7,15 @@ final class PinnedScreenshotManager {
     private var persistWorkItem: DispatchWorkItem?
     /// The pending save is the first one for a newly pinned image.
     private var isNewPinSavePending = false
+    /// An image couldn't be written, e.g. to a full disk. The pin may be the
+    /// only copy, so every later save and the one at quit try again.
+    private var hasUnwrittenImage = false
     private let defaults: UserDefaults
     private let pinsDirectory: URL
     private var unrestored: [UUID: [String: Any]] = [:]
+    private lazy var grabber = LockedPinGrabber { [weak self] in self.map { Array($0.panels.values) } ?? [] }
+    /// For the menu bar, whose items are made anew when shortcuts change.
+    private(set) static var lockedPinCount = 0
 
     init(
         appState: AppState,
@@ -48,6 +54,7 @@ final class PinnedScreenshotManager {
             guard let id = notification.object as? UUID else { return }
             self?.panels.removeValue(forKey: id)
             self?.persistState()
+            self?.lockedPinsDidChange()
         }
         observerTokens.append(closeToken)
 
@@ -57,8 +64,24 @@ final class PinnedScreenshotManager {
             queue: .main
         ) { [weak self] _ in
             self?.persistState()
+            self?.lockedPinsDidChange()
         }
         observerTokens.append(lockToken)
+
+        let unlockToken = NotificationCenter.default.addObserver(
+            forName: .unlockPins,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.panels.values.forEach { $0.setLocked(false) }
+        }
+        observerTokens.append(unlockToken)
+    }
+
+    private func lockedPinsDidChange() {
+        grabber.update()
+        Self.lockedPinCount = panels.values.filter(\.isLocked).count
+        NotificationCenter.default.post(name: .lockedPinsChanged, object: nil)
     }
 
     func pinImage(
@@ -88,7 +111,12 @@ final class PinnedScreenshotManager {
         panel.isLocked = locked
         unrestored[id] = nil
         panels[panel.imageID] = panel
-        panel.makeKeyAndOrderFront(nil)
+        // Pins that come back at launch weren't asked for just now.
+        if persist {
+            panel.takeKeyboard()
+        } else {
+            panel.orderFront(nil)
+        }
         // Set after the initial frame/opacity so restoring doesn't persist
         // half-restored state.
         panel.onStateChange = { [weak self] in
@@ -102,7 +130,7 @@ final class PinnedScreenshotManager {
 
     /// Writes any pending pin state immediately (e.g. at quit).
     func flushPendingPersist() {
-        guard persistWorkItem != nil else { return }
+        guard persistWorkItem != nil || hasUnwrittenImage else { return }
         persistState()
     }
 
@@ -124,6 +152,7 @@ final class PinnedScreenshotManager {
         persistWorkItem?.cancel()
         persistWorkItem = nil
         isNewPinSavePending = false
+        hasUnwrittenImage = false
         var states = Array(unrestored.values)
         try? FileManager.default.createDirectory(at: pinsDirectory, withIntermediateDirectories: true)
         for (id, panel) in panels {
@@ -132,6 +161,7 @@ final class PinnedScreenshotManager {
                 // A failed encode must not leave a partial file that blocks a retry.
                 if !ImageUtils.save(panel.sourceImage, to: imageURL, format: .png, scale: panel.sourceScale) {
                     try? FileManager.default.removeItem(at: imageURL)
+                    hasUnwrittenImage = true
                 }
             }
             let state: [String: Any] = [
@@ -197,5 +227,6 @@ final class PinnedScreenshotManager {
 
         // Reconcile after all the restorable panels exist.
         persistState()
+        lockedPinsDidChange()
     }
 }

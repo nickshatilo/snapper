@@ -30,7 +30,7 @@ extension Journey {
 
         let origin = CGPoint(x: area.minX - page.minX, y: area.minY - page.minY)
         let file = try stage.nextSavedFile(after: [])
-        try stage.expectPage(Pixels(file: file)!, at: origin, size: area.size, what: "The saved file")
+        try stage.expectPage(stage.pixels(of: file), at: origin, size: area.size, what: "The saved file")
 
         try expect(NSPasteboard.general.changeCount != clipboard, "Nothing was copied")
         let data = NSPasteboard.general.data(forType: .png)

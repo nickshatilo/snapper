@@ -154,33 +154,74 @@ final class TextRecognitionTests: XCTestCase {
                 XCTAssertFalse(cores[(index + 1)...].contains { $0.intersection(core).width * $0.intersection(core).height > 0 })
             }
         }
-        XCTAssertEqual(TextRecognitionService.tileCores(width: 2000, height: 2000).count, 1)
+        XCTAssertEqual(TextRecognitionService.tileCores(width: 1400, height: 1400).count, 1)
     }
 
     /// Vision finds nothing when it reads this image whole.
     func testTextOnAMostlyEmptyRetinaScreenIsFound() async throws {
-        let size = CGSize(width: 3456, height: 2234)
-        let context = try XCTUnwrap(CGContext(
-            data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.setFillColor(.white)
-        context.fill(CGRect(origin: .zero, size: size))
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-        for row in 0..<20 {
-            ("Contact person\(row)@example.com today" as NSString).draw(
-                at: CGPoint(x: 60, y: 2174 - row * 40),
-                withAttributes: [.font: NSFont.systemFont(ofSize: 26), .foregroundColor: NSColor.black]
-            )
-        }
-        NSGraphicsContext.current = nil
+        let lines = (0..<20).map { ("Contact person\($0)@example.com today", CGPoint(x: 60, y: 2174 - $0 * 40)) }
+        let image = try makeImage(width: 3456, height: 2234, lines: lines, size: 26)
 
-        let blocks = try await TextRecognitionService.recognizeTextBlocks(in: XCTUnwrap(context.makeImage()))
+        let blocks = try await TextRecognitionService.recognizeTextBlocks(in: image)
 
         let emails = blocks.filter { $0.text.contains("@example.com") }
         XCTAssertEqual(emails.count, 20)
         XCTAssertTrue(emails.allSatisfy { $0.imageRect.minX > 100 && $0.imageRect.maxX < 700 })
-        let first = try XCTUnwrap(emails.first { $0.text.contains("person0@") })
+        // By its place: macOS 15 reads the 0 in "person0" as an O.
+        let first = try XCTUnwrap(emails.max { $0.imageRect.midY < $1.imageRect.midY })
         XCTAssertEqual(first.imageRect.midY, 2190, accuracy: 12)
+    }
+
+    /// Vision finds nothing in this one either, though it is no larger than an
+    /// ordinary display.
+    func testSmallTextOnADarkFullHDScreenIsFound() async throws {
+        let lines = (0..<40).map { ("Contact person\($0)@example.com today", CGPoint(x: 30, y: 1044 - $0 * 20)) }
+        let image = try makeImage(width: 1920, height: 1080, lines: lines, size: 13, dark: true)
+
+        let blocks = try await TextRecognitionService.recognizeTextBlocks(in: image)
+
+        XCTAssertEqual(blocks.filter { $0.text.contains("@example.com") }.count, 40)
+    }
+
+    func testLongAddressAcrossACutIsReadOnceAndWhole() async throws {
+        let address = "https://example.com/guide/section/chapter/page?id=747&name=summer&lang=en"
+        // The cut is in the middle of the image, and of the address.
+        let image = try makeImage(width: 1920, height: 1080, lines: [(address, CGPoint(x: 600, y: 700))], size: 20)
+
+        let blocks = try await TextRecognitionService.recognizeTextBlocks(in: image)
+
+        XCTAssertEqual(blocks.count, 1)
+        let block = try XCTUnwrap(blocks.first)
+        XCTAssertGreaterThan(block.imageRect.width, 600)
+        XCTAssertTrue(block.text.hasPrefix("https://example.com/") && block.text.hasSuffix("lang=en"), block.text)
+    }
+
+    func testPiecesOfCutWordsAreJoined() {
+        let joined = TextRecognitionService.joinPieces([
+            CGRect(x: 700, y: 101, width: 620, height: 22), CGRect(x: 600, y: 100, width: 620, height: 23),
+            // The line below, and another word further along the same line.
+            CGRect(x: 650, y: 70, width: 570, height: 23), CGRect(x: 1500, y: 100, width: 300, height: 23),
+        ])
+        XCTAssertEqual(Set(joined.map(\.minX)), [600, 650, 1500])
+        XCTAssertEqual(joined.first { $0.minX == 600 }, CGRect(x: 600, y: 100, width: 720, height: 23))
+    }
+
+    private func makeImage(
+        width: Int, height: Int, lines: [(String, CGPoint)], size: CGFloat, dark: Bool = false
+    ) throws -> CGImage {
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.setFillColor(dark ? CGColor(gray: 0.12, alpha: 1) : .white)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        defer { NSGraphicsContext.current = nil }
+        for (line, point) in lines {
+            (line as NSString).draw(at: point, withAttributes: [
+                .font: NSFont.systemFont(ofSize: size), .foregroundColor: dark ? NSColor.white : NSColor.black,
+            ])
+        }
+        return try XCTUnwrap(context.makeImage())
     }
 }

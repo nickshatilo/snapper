@@ -13,9 +13,47 @@ final class CaptureAuditTests: XCTestCase {
     func testOCRPreservesNewerClipboardAndDistinguishesErrorsFromNoText() {
         typealias Outcome = OCRCaptureController.RecognitionOutcome
         XCTAssertEqual(Outcome(text: nil, initialChangeCount: 2, currentChangeCount: 2), .failed)
-        XCTAssertEqual(Outcome(text: "   ", initialChangeCount: 2, currentChangeCount: 2), .empty)
-        XCTAssertEqual(Outcome(text: " hello ", initialChangeCount: 2, currentChangeCount: 2), .copy("hello"))
+        XCTAssertEqual(Outcome(text: "", initialChangeCount: 2, currentChangeCount: 2), .empty)
+        XCTAssertEqual(Outcome(text: "hello", initialChangeCount: 2, currentChangeCount: 2), .copy("hello"))
         XCTAssertEqual(Outcome(text: "hello", initialChangeCount: 2, currentChangeCount: 3), .clipboardChanged)
+    }
+
+    func testCopyTextPrefersACodeUnlessTheTextAroundItIsLarger() {
+        let link = RecognizedCode(payload: "https://menu.example.com/a", imageRect: CGRect(x: 100, y: 300, width: 200, height: 200))
+        let caption = OCRTextBlock(text: "Scan me", imageRect: CGRect(x: 120, y: 250, width: 120, height: 24))
+        let page = OCRTextBlock(text: "A page of text", imageRect: CGRect(x: 0, y: 0, width: 900, height: 240))
+        let noise = OCRTextBlock(text: "%#", imageRect: CGRect(x: 150, y: 350, width: 40, height: 20))
+        func content(_ blocks: [OCRTextBlock], _ codes: [RecognizedCode]) -> [String] {
+            let content = CopiedContent(blocks: blocks, codes: codes)
+            return [content.text, content.message]
+        }
+
+        XCTAssertEqual(content([caption, noise], [link]), ["https://menu.example.com/a", "Copied link to menu.example.com"])
+        XCTAssertEqual(content([page, noise], [link]), ["A page of text", "Copied the text, not the code"])
+        XCTAssertEqual(content([page], []), ["A page of text", "Copied"])
+
+        let product = RecognizedCode(payload: "4006381333931", imageRect: CGRect(x: 0, y: 40, width: 100, height: 20))
+        let digits = OCRTextBlock(text: "4006381333931", imageRect: CGRect(x: 0, y: 0, width: 100, height: 40))
+        XCTAssertEqual(content([digits], [product]), ["4006381333931", "Copied code"])
+        // The digits as Vision reads them, and a link without its start.
+        let groups = ["4", "006381", "333931"].enumerated().map { index, text in
+            OCRTextBlock(text: text, imageRect: CGRect(x: index * 40, y: 0, width: 36, height: 40))
+        }
+        XCTAssertEqual(content(groups, [product])[1], "Copied code")
+        let printed = OCRTextBlock(text: "Menu.example.com/a", imageRect: CGRect(x: 0, y: 200, width: 600, height: 90))
+        XCTAssertEqual(content([printed], [link])[1], "Copied link to menu.example.com")
+        // A word that happens to be in the link is still the page's heading.
+        let heading = OCRTextBlock(text: "menu", imageRect: CGRect(x: 0, y: 600, width: 600, height: 160))
+        XCTAssertEqual(content([heading], [link]), ["menu", "Copied the text, not the code"])
+        XCTAssertEqual(content([], [link, product]), ["https://menu.example.com/a\n4006381333931", "Copied 2 codes"])
+    }
+
+    func testCodesAreCopiedExactly() {
+        let code = RecognizedCode(payload: " a\tb \n", imageRect: CGRect(x: 0, y: 0, width: 100, height: 100))
+        let text = CopiedContent(blocks: [], codes: [code]).text
+        XCTAssertEqual(
+            OCRCaptureController.RecognitionOutcome(text: text, initialChangeCount: 2, currentChangeCount: 2), .copy(" a\tb \n")
+        )
     }
 
     @MainActor

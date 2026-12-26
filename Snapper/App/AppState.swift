@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import SwiftUI
+import UniformTypeIdentifiers
 
 @Observable
 final class AppState {
@@ -70,10 +71,28 @@ final class AppState {
         didSet { enqueueDefault(windowCaptureIncludeShadow, forKey: Constants.Keys.windowCaptureIncludeShadow) }
     }
 
+    /// Whether a full screen capture shows every display in one picture, or
+    /// only the one the mouse is on.
+    var captureAllDisplays: Bool {
+        didSet { enqueueDefault(captureAllDisplays, forKey: Constants.Keys.captureAllDisplays) }
+    }
+
+    var includeCursor: Bool {
+        didSet { enqueueDefault(includeCursor, forKey: Constants.Keys.includeCursor) }
+    }
+
     var overlayCorner: OverlayCorner {
         didSet {
             enqueueDefault(overlayCorner.rawValue, forKey: Constants.Keys.overlayCorner)
             NotificationCenter.default.post(name: .overlayCornerChanged, object: nil)
+        }
+    }
+
+    /// How long a thumbnail stays when nobody touches it; 0 is until dismissed.
+    var thumbnailAutoCloseSeconds: Int {
+        didSet {
+            enqueueDefault(thumbnailAutoCloseSeconds, forKey: Constants.Keys.thumbnailAutoCloseSeconds)
+            NotificationCenter.default.post(name: .thumbnailAutoCloseChanged, object: nil)
         }
     }
 
@@ -96,7 +115,7 @@ final class AppState {
         }
     }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, historyDirectory: URL = Constants.App.historyDirectory) {
         self.defaults = defaults
 
         self.isFirstRun = !defaults.bool(forKey: Constants.Keys.hasLaunchedBefore)
@@ -133,6 +152,21 @@ final class AppState {
         self.retina2x = defaults.object(forKey: Constants.Keys.retina2x) as? Bool ?? true
         self.windowCaptureIncludeShadow = defaults.object(forKey: Constants.Keys.windowCaptureIncludeShadow) as? Bool ?? true
 
+        if let captureAllDisplays = defaults.object(forKey: Constants.Keys.captureAllDisplays) as? Bool {
+            self.captureAllDisplays = captureAllDisplays
+        } else {
+            // An update must not leave displays out of the captures of people
+            // who are used to having them all: what is missing can't be added
+            // later. They may never have finished setup, but every launch made
+            // a History store. Stored now, before this one makes its own.
+            let usedBefore = Constants.Keys.olderSettings.contains { defaults.object(forKey: $0) != nil }
+                || ((try? FileManager.default.contentsOfDirectory(atPath: historyDirectory.path)) ?? [])
+                    .contains { $0.hasPrefix("History.store") }
+            self.captureAllDisplays = usedBefore
+            defaults.set(usedBefore, forKey: Constants.Keys.captureAllDisplays)
+        }
+        self.includeCursor = defaults.bool(forKey: Constants.Keys.includeCursor)
+
         if let raw = defaults.string(forKey: Constants.Keys.overlayCorner),
            let corner = OverlayCorner(rawValue: raw) {
             self.overlayCorner = corner
@@ -140,6 +174,7 @@ final class AppState {
             self.overlayCorner = .bottomRight
         }
 
+        self.thumbnailAutoCloseSeconds = max(0, defaults.integer(forKey: Constants.Keys.thumbnailAutoCloseSeconds))
         self.historyRetentionDays = defaults.object(forKey: Constants.Keys.historyRetentionDays) as? Int ?? 30
         self.defaultPinnedOpacity = defaults.object(forKey: Constants.Keys.defaultPinnedOpacity) as? Double ?? 1.0
 
@@ -176,12 +211,36 @@ enum ImageFormat: String, CaseIterable {
     case png = "png"
     case jpeg = "jpeg"
     case tiff = "tiff"
+    case heic = "heic"
+
+    /// PNG for anything that isn't one of these.
+    init(pathExtension: String) {
+        switch pathExtension.lowercased() {
+        case "jpg", "jpeg": self = .jpeg
+        case "tif", "tiff": self = .tiff
+        case "heic": self = .heic
+        default: self = .png
+        }
+    }
 
     var displayName: String {
         switch self {
         case .png: return "PNG"
         case .jpeg: return "JPEG"
         case .tiff: return "TIFF"
+        case .heic: return "HEIC"
+        }
+    }
+
+    /// Whether the quality setting applies. JPEG and HEIC share one.
+    var hasQuality: Bool { self == .jpeg || self == .heic }
+
+    var contentType: UTType {
+        switch self {
+        case .png: return .png
+        case .jpeg: return .jpeg
+        case .tiff: return .tiff
+        case .heic: return .heic
         }
     }
 

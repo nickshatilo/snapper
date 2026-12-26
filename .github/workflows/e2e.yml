@@ -99,7 +99,7 @@ jobs:
       matrix:
         runner: [macos-15, macos-26, macos-15-intel]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -114,6 +114,13 @@ jobs:
         run: |
           chmod +x candidate/pilot
           candidate/pilot run --out results
+      - name: Keep crash reports
+        if: always()
+        run: |
+          mkdir -p results/crashes
+          find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports \( -iname 'Snapper*' -o -iname 'pilot*' \) \
+            -exec cp {} results/crashes/ \; 2>/dev/null || true
+          ls results/crashes
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -1,9 +1,23 @@
 import AppKit
 
-final class PinnedScreenshotPanel: NSPanel {
+final class PinnedScreenshotPanel: FloatingPanel {
+    /// A locked pin stays where it is and lets clicks through to the app below.
     var isLocked = false {
-        didSet { applyLockedState() }
+        didSet {
+            isGrabbed = false
+            showsLock = false
+            applyLockedState()
+        }
     }
+    /// A locked pin that takes clicks for now, because Command is held over it.
+    var isGrabbed = false {
+        didSet { if isGrabbed != oldValue { applyLockedState() } }
+    }
+    /// Shows a button to unlock the pin in its corner.
+    var showsLock = false {
+        didSet { lockBadge.isHidden = !showsLock }
+    }
+    private let lockBadge = PinLockBadge()
     var currentOpacity: CGFloat = 1.0 {
         didSet {
             alphaValue = currentOpacity
@@ -52,11 +66,19 @@ final class PinnedScreenshotPanel: NSPanel {
                 height: CGFloat(image.height) / pointScale
             )
         )
-        let imageView = NSImageView(image: nsImage)
+        let imageView = PinnedImageView(image: nsImage)
         imageView.imageScaling = .scaleProportionallyUpOrDown
         imageView.autoresizingMask = [.width, .height]
         imageView.frame = NSRect(origin: .zero, size: frame.size)
         contentView = imageView
+        imageView.setAccessibilityLabel("Pinned screenshot")
+        lockBadge.button.target = self
+        lockBadge.button.action = #selector(toggleLock)
+        lockBadge.setFrameOrigin(NSPoint(
+            x: imageView.bounds.maxX - lockBadge.frame.width - 8, y: imageView.bounds.maxY - lockBadge.frame.height - 8
+        ))
+        imageView.addSubview(lockBadge)
+        updateAccessibilityActions()
 
         // Drags, arrow-key nudges and resizes all end up here.
         for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
@@ -79,8 +101,17 @@ final class PinnedScreenshotPanel: NSPanel {
         return NSSize(width: halfWidth * factor, height: halfHeight * factor)
     }
 
-    override var canBecomeKey: Bool { !isLocked }
-    override var canBecomeMain: Bool { false }
+    override var canBecomeKey: Bool { !isLocked && super.canBecomeKey }
+
+    override func sendEvent(_ event: NSEvent) {
+        // The lock button lies under the invisible title bar, which can keep
+        // clicks to itself.
+        if showsLock, event.type == .leftMouseDown, let contentView,
+           lockBadge.frame.contains(contentView.convert(event.locationInWindow, from: nil)) {
+            return toggleLock()
+        }
+        super.sendEvent(event)
+    }
 
     override func scrollWheel(with event: NSEvent) {
         let delta = event.scrollingDeltaY * 0.01
@@ -153,8 +184,20 @@ final class PinnedScreenshotPanel: NSPanel {
     }
 
     @objc private func toggleLock() {
-        isLocked.toggle()
+        setLocked(!isLocked)
+    }
+
+    /// Locks or unlocks the pin as its owner does, saving that and saying how
+    /// to get a locked pin back.
+    func setLocked(_ locked: Bool) {
+        guard locked != isLocked else { return }
+        isLocked = locked
         NotificationCenter.default.post(name: .pinnedLockChanged, object: imageID)
+        if locked {
+            PinLockHint.show(on: self)
+        } else {
+            PinLockHint.dismiss(from: self)
+        }
     }
 
     @objc private func closePanel() {
@@ -166,20 +209,79 @@ final class PinnedScreenshotPanel: NSPanel {
 extension Notification.Name {
     static let pinnedScreenshotClosed = Notification.Name("pinnedScreenshotClosed")
     static let pinnedLockChanged = Notification.Name("pinnedLockChanged")
+    /// A pin was locked, unlocked, closed or restored. See `lockedPinCount`.
+    static let lockedPinsChanged = Notification.Name("lockedPinsChanged")
+    static let unlockPins = Notification.Name("unlockPins")
 }
 
 private extension PinnedScreenshotPanel {
     func applyLockedState() {
-        // A locked pin must still receive right-clicks so its Unlock command is
-        // reachable. Lock its geometry instead of making the entire panel
-        // click-through and permanently inaccessible.
-        ignoresMouseEvents = false
-        isMovable = !isLocked
-        isMovableByWindowBackground = !isLocked
+        let isFixed = isLocked && !isGrabbed
+        isMovable = !isFixed
+        isMovableByWindowBackground = !isFixed
         if isLocked {
             styleMask.remove(.resizable)
         } else {
             styleMask.insert(.resizable)
         }
+        // Last, so that changing the style can't undo it.
+        ignoresMouseEvents = isFixed
+        updateAccessibilityActions()
+    }
+
+    /// The menu needs a right-click, which VoiceOver can't do on a locked pin.
+    func updateAccessibilityActions() {
+        contentView?.setAccessibilityCustomActions([
+            NSAccessibilityCustomAction(name: isLocked ? "Unlock" : "Lock", target: self, selector: #selector(accessibilityToggleLock)),
+            NSAccessibilityCustomAction(name: "Close", target: self, selector: #selector(accessibilityClose)),
+        ])
+    }
+
+    @objc func accessibilityToggleLock() -> Bool {
+        setLocked(!isLocked)
+        return true
+    }
+
+    @objc func accessibilityClose() -> Bool {
+        closePanel()
+        return true
+    }
+}
+
+private final class PinnedImageView: NSImageView {
+    /// Image views don't move their window by default, unlike other views.
+    override var mouseDownCanMoveWindow: Bool { true }
+}
+
+/// Unlocks a pin with a click, in its top right corner.
+private final class PinLockBadge: NSVisualEffectView {
+    let button = LockButton()
+
+    init() {
+        super.init(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
+        autoresizingMask = [.minXMargin, .minYMargin]
+        material = .popover
+        state = .active
+        blendingMode = .withinWindow
+        wantsLayer = true
+        layer?.cornerRadius = 9
+        isHidden = true
+
+        button.frame = bounds
+        button.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
+        button.isBordered = false
+        button.contentTintColor = .labelColor
+        button.toolTip = "Unlock"
+        button.setAccessibilityLabel("Unlock")
+        addSubview(button)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    final class LockButton: NSButton {
+        /// The pin never becomes the key window while it is locked.
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     }
 }

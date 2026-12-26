@@ -187,10 +187,10 @@ struct SettingsView: View {
                 .frame(width: 140)
             }
 
-            if appState.imageFormat.wrappedValue == .jpeg {
+            if appState.imageFormat.wrappedValue.hasQuality {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 12) {
-                        Text("JPEG Quality")
+                        Text("\(appState.imageFormat.wrappedValue.displayName) Quality")
                         Spacer()
                         Slider(value: appState.jpegQuality, in: 0.1...1.0)
                             .frame(width: 180)
@@ -264,6 +264,18 @@ struct SettingsView: View {
                 subtitle: "Keep drop shadows when capturing windows.",
                 isOn: appState.windowCaptureIncludeShadow
             )
+
+            ToggleRow(
+                title: "All Displays in One Picture",
+                subtitle: "Off, a full screen capture shows only the display your pointer is on.",
+                isOn: appState.captureAllDisplays
+            )
+
+            ToggleRow(
+                title: "Include the Cursor",
+                subtitle: "Show the pointer in full screen, area and window captures.",
+                isOn: appState.includeCursor
+            )
         }
     }
 
@@ -279,7 +291,20 @@ struct SettingsView: View {
                 .frame(width: 170)
             }
 
-            Text("Preview thumbnails stay visible until you dismiss them.")
+            RowWithTrailingControl(title: "Close Thumbnails") {
+                Picker("Close Thumbnails", selection: appState.thumbnailAutoCloseSeconds) {
+                    Text("Never").tag(0)
+                    Text("After 5 seconds").tag(5)
+                    Text("After 10 seconds").tag(10)
+                    Text("After 30 seconds").tag(30)
+                }
+                .labelsHidden()
+                .frame(width: 170)
+            }
+
+            Text(appState.thumbnailAutoCloseSeconds.wrappedValue == 0
+                ? "Preview thumbnails stay visible until you dismiss them."
+                : "They wait while you use them. A capture that isn’t saved anywhere else always stays.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
