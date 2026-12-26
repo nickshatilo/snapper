@@ -7,7 +7,10 @@ import Foundation
 enum Input {
     private static let source = CGEventSource(stateID: .hidSystemState)
 
-    static func press(_ key: Int, _ modifiers: CGEventFlags = []) {
+    static func press(_ key: Int, _ modifiers: CGEventFlags = []) { hold(key, modifiers, seconds: 0.03) }
+
+    /// Holds a key down, repeating as a keyboard does after half a second.
+    static func hold(_ key: Int, _ modifiers: CGEventFlags = [], seconds: Double) {
         let held: [(CGEventFlags, Int)] = [
             (.maskControl, kVK_Control), (.maskAlternate, kVK_Option), (.maskShift, kVK_Shift), (.maskCommand, kVK_Command),
         ].filter { modifiers.contains($0.0) }
@@ -17,7 +20,12 @@ enum Input {
             post(code, down: true, flags)
         }
         post(key, down: true, flags)
-        pause(0.03)
+        let end = Date().addingTimeInterval(seconds)
+        pause(min(seconds, 0.5))
+        while Date() < end {
+            post(key, down: true, flags, isRepeat: true)
+            pause(0.07)
+        }
         post(key, down: false, flags)
         for (flag, code) in held.reversed() {
             flags.remove(flag)
@@ -73,8 +81,9 @@ enum Input {
 
     static func pause(_ seconds: Double) { usleep(useconds_t(seconds * 1_000_000)) }
 
-    private static func post(_ key: Int, down: Bool, _ flags: CGEventFlags) {
+    private static func post(_ key: Int, down: Bool, _ flags: CGEventFlags, isRepeat: Bool = false) {
         let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key), keyDown: down)
+        if isRepeat { event?.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
         event?.flags = flags
         event?.post(tap: .cghidEventTap)
         pause(0.01)

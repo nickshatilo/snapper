@@ -68,14 +68,28 @@ final class Snapper {
         windows.first { $0.frame.width == 240 && $0.layer == Int(CGWindowLevelForKey(.floatingWindow)) }?.frame
     }
 
+    /// How many of its event taps every key press has to wait for.
+    var keyboardTaps: Int {
+        guard let pid = process?.processIdentifier else { return 0 }
+        var count: UInt32 = 0
+        var taps = [CGEventTapInformation](repeating: CGEventTapInformation(), count: 256)
+        guard CGGetEventTapList(UInt32(taps.count), &taps, &count) == .success else { return 0 }
+        return taps.prefix(Int(count)).filter {
+            $0.tappingProcess == pid && $0.enabled && $0.options == .defaultTap
+                && $0.eventsOfInterest & (1 << CGEventType.keyDown.rawValue) != 0
+        }.count
+    }
+
     // MARK: Interface
 
     /// The first element, in any window or the menu bar, that matches.
     func find(_ label: String, role: String? = nil) -> Element? {
         guard let pid = process?.processIdentifier else { return nil }
-        return Element(AXUIElementCreateApplication(pid)).first {
-            (role == nil || $0.role == role) && [$0.title, $0.label, $0.value].contains(label)
+        let app = Element(AXUIElementCreateApplication(pid))
+        let matches = { (element: Element) in
+            (role == nil || element.role == role) && [element.title, element.label, element.value].contains(label)
         }
+        return app.first(where: matches) ?? app.menuBarIcon?.first(where: matches)
     }
 
     func wait(for label: String, role: String? = nil, timeout: Double = 5) throws -> Element {
@@ -85,6 +99,16 @@ final class Snapper {
             return found != nil
         }
         return found!
+    }
+
+    /// Opens the menu bar icon's menu and clicks an item.
+    func chooseFromMenu(_ item: String) throws {
+        guard let pid = process?.processIdentifier,
+              let icon = Element(AXUIElementCreateApplication(pid)).menuBarIcon else {
+            throw Failure("Snapper has no menu bar icon")
+        }
+        icon.click()
+        try wait(for: item, role: kAXMenuItemRole).click()
     }
 
     /// Everything a person could read or press, for the log of a failed run.
@@ -110,6 +134,11 @@ struct Element {
     var label: String { read(kAXDescriptionAttribute) ?? "" }
     var value: String { read(kAXValueAttribute) ?? "" }
     var children: [Element] { (read(kAXChildrenAttribute) as [AXUIElement]?)?.map(Element.init) ?? [] }
+
+    var menuBarIcon: Element? {
+        guard let bar: AXUIElement = read(kAXExtrasMenuBarAttribute) else { return nil }
+        return Element(bar).children.first
+    }
 
     var frame: CGRect {
         var position = CGPoint.zero, size = CGSize.zero
