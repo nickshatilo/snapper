@@ -65,47 +65,46 @@ final class AreaSelectorTests: XCTestCase {
 
     @MainActor
     func testKeysHeldWhileFreezingAreAlwaysGivenBack() {
-        var held: Set<EarlyKeys.Key> = [], enterIsDown = false
+        var held: [EarlyKeys.Key: () -> Void] = [:], pressed: [EarlyKeys.Key] = []
+        var enterIsDown = false, keyUps: UInt32 = 7
         func keys(limit: TimeInterval = 60) -> EarlyKeys {
-            EarlyKeys(limit: limit, isEnterDown: { enterIsDown }, hold: { key, _ in
-                held.insert(key)
-                return { held.remove(key) }
-            }, pressed: { _ in })
+            EarlyKeys(limit: limit, isEnterDown: { enterIsDown }, keyUps: { keyUps }, hold: { key, action in
+                held[key] = action
+                return { held[key] = nil }
+            }, pressed: { pressed.append($0) })
         }
+        let both: Set<EarlyKeys.Key> = [.enter, .escape]
         func wait(_ seconds: TimeInterval) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
 
         var early: EarlyKeys? = keys()
-        XCTAssertEqual(held, [.enter, .escape])
+        XCTAssertEqual(Set(held.keys), both)
         early?.release()
-        XCTAssertEqual(held, [])
+        XCTAssertEqual(Set(held.keys), [])
 
         early = keys()
         early = nil
-        XCTAssertEqual(held, [], "Closing the selector gives them back")
+        XCTAssertEqual(Set(held.keys), [], "Closing the selector gives them back")
 
         early = keys(limit: 0.05)
         wait(0.2)
-        XCTAssertEqual(held, [], "A slow freeze gives them back")
+        XCTAssertEqual(Set(held.keys), [], "A slow freeze gives them back")
 
-        // Return still down from the palette counts from its release.
+        // Return still down from the palette is held at once, but only the
+        // next press counts.
         enterIsDown = true
         early = keys()
-        wait(0.05)
-        XCTAssertEqual(held, [.escape])
-        enterIsDown = false
-        wait(0.05)
-        XCTAssertEqual(held, [.enter, .escape])
+        XCTAssertEqual(Set(held.keys), both)
+        held[.enter]?()
+        XCTAssertEqual(pressed, [])
+        keyUps += 1
+        held[.enter]?()
+        held[.escape]?()
+        XCTAssertEqual(pressed, [.enter, .escape])
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
-        XCTAssertEqual(held, [.enter, .escape], "One pressed just before is still on its way")
+        XCTAssertEqual(Set(held.keys), both, "One pressed just before is still on its way")
         wait(0.4)
-        XCTAssertEqual(held, [], "Snapper has the keyboard now")
+        XCTAssertEqual(Set(held.keys), [], "Snapper has the keyboard now")
 
-        enterIsDown = true
-        early = keys(limit: 0.05)
-        wait(0.2)
-        enterIsDown = false
-        wait(0.05)
-        XCTAssertEqual(held, [], "Nothing is taken after the limit")
         withExtendedLifetime(early) {}
     }
 
