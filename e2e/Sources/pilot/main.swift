@@ -7,6 +7,7 @@ let journeys: [Journey] = [
     .areaRepeat,
     .areaCursor,
     .areaCursorLive,
+    .codeCopy,
 ]
 
 let arguments = Array(CommandLine.arguments.dropFirst())

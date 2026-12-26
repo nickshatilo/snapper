@@ -1,7 +1,9 @@
 import AppKit
+import CoreImage
 
 /// A window showing the test page. Runs in its own process, so Snapper sees an
-/// ordinary app.
+/// ordinary app. A line of text that starts with `qr:` or `bar:` is drawn as a
+/// code instead.
 enum Page {
     static func run(frame: CGRect, text: [String]) -> Never {
         let app = NSApplication.shared
@@ -43,12 +45,34 @@ enum Page {
         override func draw(_ dirtyRect: NSRect) {
             NSColor.white.setFill()
             bounds.fill()
-            for (index, line) in lines.enumerated() {
-                (line as NSString).draw(
-                    at: CGPoint(x: 24, y: 24 + index * 32),
-                    withAttributes: [.font: NSFont.systemFont(ofSize: 18), .foregroundColor: NSColor.black]
-                )
+            var y: CGFloat = 24
+            for line in lines {
+                if let code = Self.code(line) {
+                    let size = CGSize(width: code.width * 4, height: code.height * 4)
+                    let image = NSImage(cgImage: code, size: size)
+                    NSGraphicsContext.current?.imageInterpolation = .none
+                    image.draw(
+                        in: CGRect(origin: CGPoint(x: 24, y: y), size: size), from: .zero,
+                        operation: .copy, fraction: 1, respectFlipped: true, hints: nil
+                    )
+                    y += size.height + 16
+                } else {
+                    (line as NSString).draw(
+                        at: CGPoint(x: 24, y: y),
+                        withAttributes: [.font: NSFont.systemFont(ofSize: 18), .foregroundColor: NSColor.black]
+                    )
+                    y += 32
+                }
             }
+        }
+
+        private static func code(_ line: String) -> CGImage? {
+            for (prefix, name) in [("qr:", "CIQRCodeGenerator"), ("bar:", "CICode128BarcodeGenerator")] where line.hasPrefix(prefix) {
+                let filter = CIFilter(name: name)
+                filter?.setValue(Data(line.dropFirst(prefix.count).utf8), forKey: "inputMessage")
+                return filter?.outputImage.flatMap { CIContext().createCGImage($0, from: $0.extent) }
+            }
+            return nil
         }
     }
 }
