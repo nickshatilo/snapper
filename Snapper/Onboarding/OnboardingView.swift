@@ -3,8 +3,6 @@ import SwiftUI
 struct OnboardingView: View {
     @Environment(AppState.self) private var appState
     let progress: SetupProgress
-    /// Keeps setup above other apps while someone looks for something to capture.
-    var setFloating: (Bool) -> Void = { _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -43,15 +41,6 @@ struct OnboardingView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             progress.refreshPermissions()
         }
-        // Posted before or after the file is saved; only the picture matters here.
-        .onReceive(NotificationCenter.default.publisher(for: .captureCompleted)) { notification in
-            guard let info = notification.object as? CaptureCompletedInfo else { return }
-            if progress.capture == nil, progress.step == .tryIt {
-                AccessibilityNotification.Announcement("Your first capture is ready").post()
-            }
-            progress.capture = info.thumbnail ?? info.result.image
-        }
-        .onChange(of: isInviting, initial: true) { _, inviting in setFloating(inviting) }
     }
 
     private var title: String {
@@ -73,11 +62,6 @@ struct OnboardingView: View {
     }
 
     private var areaShortcut: HotkeyBinding? { appState.hotkeyBindings[.captureArea] }
-
-    private var isInviting: Bool {
-        progress.step == .tryIt && progress.capture == nil
-            && progress.missingPermission(hasShortcut: areaShortcut != nil) == nil
-    }
 
     private var footer: some View {
         HStack(spacing: 10) {
