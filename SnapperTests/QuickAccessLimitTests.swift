@@ -11,6 +11,7 @@ final class QuickAccessLimitTests: XCTestCase {
     private var saveFolder: URL!
     private var appState: AppState!
     private var manager: QuickAccessManager!
+    private var time: TimeInterval = 0
 
     override func setUp() async throws {
         directory = FileManager.default.temporaryDirectory
@@ -22,7 +23,7 @@ final class QuickAccessLimitTests: XCTestCase {
         appState = AppState(defaults: defaults)
         // Tests must never write to the real save folder.
         appState.saveDirectory = saveFolder
-        manager = QuickAccessManager(appState: appState)
+        manager = QuickAccessManager(appState: appState) { [unowned self] in time }
     }
 
     override func tearDown() async throws {
@@ -88,35 +89,83 @@ final class QuickAccessLimitTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(manager.captures.first { $0.id == gone }).isOnlyCopy)
     }
 
+    // MARK: - Closing by themselves
+
+    private func pass(_ seconds: TimeInterval) {
+        time += seconds
+        manager.closeDueThumbnails()
+    }
+
     func testOnlyCopiesAreNeverClosedAutomatically() throws {
         let onlyCopy = addUnsaved(), inHistory = try addKeptInHistory()
         let saved = try addSaved(), deleted = addUnsaved(), saving = addSaving()
         let url = try writeFile("deleted.png")
         manager.markSaved(id: deleted, as: try XCTUnwrap(SavedFile(url)))
-        func leaveAlone(ticks: Int) { for _ in 0..<ticks { manager.countDown(isInUse: false) } }
-
-        leaveAlone(ticks: 200)
+        pass(1000)
         XCTAssertEqual(manager.captures.count, 5, "it is off until someone turns it on")
+        XCTAssertNil(manager.autoCloseTimer)
 
         appState.thumbnailAutoCloseSeconds = 5
         let records = expectation(forNotification: .deleteHistoryRecord, object: nil)
         records.isInverted = true
-        leaveAlone(ticks: 9)
-        manager.countDown(isInUse: true)
-        leaveAlone(ticks: 9)
-        XCTAssertEqual(manager.captures.count, 5, "using one restarts the wait")
+        XCTAssertNotNil(manager.autoCloseTimer)
+        pass(4.9)
+        XCTAssertEqual(manager.captures.count, 5)
         try FileManager.default.removeItem(at: url)
-        leaveAlone(ticks: 1)
+        pass(0.1)
         XCTAssertEqual(manager.captures.map(\.id), [saving.id, deleted, onlyCopy])
         XCTAssertFalse(manager.captures.contains { [saved, inHistory].contains($0.id) })
+        XCTAssertNil(manager.autoCloseTimer, "nothing left can close")
 
         // One whose save fails is the only copy too.
         finishSave(saving.recordID)
-        leaveAlone(ticks: 200)
+        pass(1000)
         XCTAssertEqual(manager.captures.map(\.id), [saving.id, deleted, onlyCopy])
+        XCTAssertNil(manager.autoCloseTimer)
         wait(for: [records], timeout: 0.1)
         let files = try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasSuffix(".png") }
         XCTAssertEqual(files.count, 2, "closing deletes nothing")
+
+        // Saved in the end, it waits the full time from then.
+        manager.markSaved(id: onlyCopy, as: try XCTUnwrap(SavedFile(try writeFile("late.png"))))
+        pass(4.9)
+        XCTAssertTrue(manager.captures.contains { $0.id == onlyCopy })
+        pass(0.1)
+        XCTAssertFalse(manager.captures.contains { $0.id == onlyCopy })
+    }
+
+    func testUsingAThumbnailHoldsAllOfThemAndRestartsTheWait() throws {
+        appState.thumbnailAutoCloseSeconds = 5
+        let used = try addSaved()
+        _ = try addSaved()
+        for use in [QuickAccessManager.Use.hover(used), .focus(used), .drag, .menu, .savePanel] {
+            pass(4.9)
+            manager.setUse(use, true)
+            XCTAssertNil(manager.autoCloseTimer, "\(use)")
+            pass(100)
+            XCTAssertEqual(manager.captures.count, 2, "\(use)")
+            manager.setUse(use, false)
+            XCTAssertNotNil(manager.autoCloseTimer, "\(use)")
+        }
+        pass(4.9)
+        // Passing over it for an instant counts.
+        manager.setUse(.hover(used), true)
+        manager.setUse(.hover(used), false)
+        pass(4.9)
+        XCTAssertEqual(manager.captures.count, 2)
+
+        NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: nil)
+        pass(100)
+        XCTAssertEqual(manager.captures.count, 2, "a menu is open")
+        NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: nil)
+
+        // One dismissed under the mouse must not hold the others for good.
+        manager.setUse(.hover(used), true)
+        manager.removeCapture(used)
+        manager.setUse(.hover(used), true)
+        pass(5)
+        XCTAssertTrue(manager.captures.isEmpty)
+        XCTAssertNil(manager.autoCloseTimer)
     }
 
     func testCapturesWithACopyInHistoryAreTrimmedLikeSavedOnes() throws {

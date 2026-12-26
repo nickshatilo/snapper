@@ -6,6 +6,17 @@ struct CaptureThumbnailView: View {
     let manager: QuickAccessManager
     let thumbnailWidth: CGFloat
     @State private var isHovering = false
+    @Environment(\.controlActiveState) private var controlActiveState
+    /// Which part the keyboard or VoiceOver is on: the picture, or a button by
+    /// its symbol.
+    @FocusState private var keyboardFocus: String?
+    @AccessibilityFocusState private var voiceOverFocus: String?
+    private static let picture = "picture"
+
+    /// The keyboard's place is remembered while it is in another window.
+    private var hasFocus: Bool {
+        voiceOverFocus != nil || (keyboardFocus != nil && controlActiveState == .key)
+    }
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -18,15 +29,22 @@ struct CaptureThumbnailView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .overlay {
                     RoundedRectangle(cornerRadius: 10)
-                        .strokeBorder(Color.white.opacity(isHovering ? 0.95 : 0.7), lineWidth: 1.5)
+                        .strokeBorder(Color.white.opacity(isHovering || hasFocus ? 0.95 : 0.7), lineWidth: 1.5)
                 }
                 .shadow(color: Color.black.opacity(0.25), radius: 6, y: 2)
                 .contentShape(RoundedRectangle(cornerRadius: 10))
                 .onTapGesture {
                     manager.openInEditor(capture)
                 }
+                .focusable(interactions: .activate)
+                .focused($keyboardFocus, equals: Self.picture)
+                .accessibilityFocused($voiceOverFocus, equals: Self.picture)
+                .onKeyPress(.return) {
+                    manager.openInEditor(capture)
+                    return .handled
+                }
 
-            if isHovering {
+            if isHovering || hasFocus {
                 actionButtons
             }
         }
@@ -34,6 +52,14 @@ struct CaptureThumbnailView: View {
         .padding(.vertical, 2)
         .onHover { hovering in
             isHovering = hovering
+            manager.setUse(.hover(capture.id), hovering)
+        }
+        .onChange(of: hasFocus) { _, hasFocus in
+            manager.setUse(.focus(capture.id), hasFocus)
+        }
+        .onDisappear {
+            manager.setUse(.hover(capture.id), false)
+            manager.setUse(.focus(capture.id), false)
         }
         // SwiftUI's onDrag reports no drop result, and removing the capture
         // when the drag starts lost it on a cancelled drag (and tore down the
@@ -54,7 +80,7 @@ struct CaptureThumbnailView: View {
 
     private var actionButtons: some View {
         HStack(spacing: 4) {
-            OverlayIconButton(icon: "doc.on.doc", tooltip: "Copy") {
+            button("doc.on.doc", "Copy") {
                 if let image = capture.resolvedImage() {
                     PasteboardHelper.copyImage(
                         image,
@@ -67,15 +93,15 @@ struct CaptureThumbnailView: View {
             // With "Save to File" off the capture only lives in memory, so
             // there is nothing to reveal yet; offer to save it instead.
             if capture.hasFile {
-                OverlayIconButton(icon: "folder", tooltip: "Show in Finder") {
+                button("folder", "Show in Finder") {
                     manager.showInFinder(capture)
                 }
             } else {
-                OverlayIconButton(icon: "square.and.arrow.down", tooltip: "Save…") {
+                button("square.and.arrow.down", "Save…") {
                     manager.saveToFile(capture)
                 }
             }
-            OverlayIconButton(icon: "pin", tooltip: "Pin") {
+            button("pin", "Pin") {
                 if let image = capture.resolvedImage() {
                     NotificationCenter.default.post(
                         name: .pinScreenshot,
@@ -84,14 +110,14 @@ struct CaptureThumbnailView: View {
                     manager.removeCapture(capture.id)
                 }
             }
-            OverlayIconButton(icon: "pencil", tooltip: "Edit") {
+            button("pencil", "Edit") {
                 manager.openInEditor(capture)
             }
-            OverlayIconButton(icon: "trash", tooltip: capture.hasFile ? "Move to Trash" : "Discard capture") {
+            button("trash", capture.hasFile ? "Move to Trash" : "Discard capture") {
                 manager.discard(capture)
             }
             if capture.hasFile {
-                OverlayIconButton(icon: "xmark", tooltip: "Dismiss") {
+                button("xmark", "Dismiss") {
                     manager.removeCapture(capture.id)
                 }
             }
@@ -100,6 +126,12 @@ struct CaptureThumbnailView: View {
         .background(.regularMaterial)
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .padding(4)
+    }
+
+    private func button(_ icon: String, _ tooltip: String, action: @escaping () -> Void) -> some View {
+        OverlayIconButton(icon: icon, tooltip: tooltip, action: action)
+            .focused($keyboardFocus, equals: icon)
+            .accessibilityFocused($voiceOverFocus, equals: icon)
     }
 
     private func dragItemProvider() -> NSItemProvider {
