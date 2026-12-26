@@ -45,6 +45,7 @@ extension Journey {
         }
 
         func dragThumbnail(to point: CGPoint) throws {
+            try expect(stage.snapper.thumbnails != nil, "The thumbnail is gone after it was dragged once")
             let thumbnail = try stage.newestThumbnail()
             Input.move(to: thumbnail)
             // Its buttons show that it has noticed the mouse.

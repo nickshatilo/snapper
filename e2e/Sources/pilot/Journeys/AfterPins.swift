@@ -37,45 +37,63 @@ extension Journey {
                 throw Failure("Dragging the pin by its \(part) didn't move it with the mouse: it went from \(first.origin) to \(pin().map { "\($0.origin)" } ?? "nowhere")")
             }
         }
+        /// The pin's menu is missing from Snapper's accessibility tree, so look
+        /// under the points it covers, and go by position if that fails too.
+        func clickInMenu(_ item: String) throws {
+            var menu: CGRect?
+            try waitFor("the pin's menu") {
+                menu = snapper.windows.first { $0.layer == Int(CGWindowLevelForKey(.popUpMenuWindow)) }?.frame
+                return menu != nil
+            }
+            guard let menu, let pid = snapper.process?.processIdentifier else { return }
+            let app = AXUIElementCreateApplication(pid)
+            for y in stride(from: menu.maxY - 5, to: menu.minY, by: -5) {
+                var found: AXUIElement?
+                AXUIElementCopyElementAtPosition(app, Float(menu.midX), Float(y), &found)
+                guard let element = found.map(Element.init), element.role == kAXMenuItemRole, element.title == item else { continue }
+                stage.note("Found “\(item)” in the pin's menu by its label")
+                return Input.click(CGPoint(x: menu.midX.rounded(), y: y.rounded()))
+            }
+            stage.note("“\(item)” in the pin's menu has no label to find, so clicking where it is")
+            Input.click(CGPoint(x: menu.midX.rounded(), y: (menu.maxY - 17).rounded()))
+        }
         let problems = Problems(stage)
         problems.attempt { try drag(by: "middle", at: CGPoint(x: first.midX.rounded(), y: first.midY.rounded())) }
-        // Its invisible title bar can move it too. The rest needs it moved.
-        if pin() == first { try drag(by: "top edge", at: CGPoint(x: first.midX.rounded(), y: first.minY + 10)) }
-        let placed = pin()!
-        stage.note("Dragged to \(placed)")
-
-        let before = try stage.screenPicture("pin-before")
-        let wrong = before.wrongCells(in: inside(placed), of: placed, scale: stage.scale, origin: CGPoint(x: area.minX - page.minX, y: area.minY - page.minY))
-        try expect(wrong == 0, "The pin doesn't show the capture: \(wrong) of its squares have the wrong colour")
-
-        try expect(snapper.quit(), "Snapper didn't quit")
-        try snapper.start()
-        do { try waitFor("the pin to return", timeout: 10) { pin() != nil } } catch {
-            throw Failure("The pin didn't come back after a restart")
-        }
-        let returned = pin()!
         problems.attempt {
-            try expect(returned == placed, "After a restart the pin is at \(returned.origin), not where it was left, \(placed.origin)")
-            let after = try stage.screenPicture("pin-after")
-            let changed = after.differences(from: before, in: inside(placed).scaled(by: stage.scale))
-            try expect(changed == 0, "\(changed) of the pin's pixels changed after a restart")
-            stage.note("The pin came back in the same place with the same pixels")
-        }
+            // Its invisible title bar can move it too. The rest needs it moved.
+            if pin() == first { try drag(by: "top edge", at: CGPoint(x: first.midX.rounded(), y: first.minY + 10)) }
+            let placed = pin()!
+            stage.note("Dragged to \(placed)")
 
-        Input.rightClick(CGPoint(x: returned.midX.rounded(), y: returned.midY.rounded()))
-        // The menu bar has a hidden Close too, so take the one on screen.
-        var close: Element?
-        try waitFor("“Close” in the pin's menu") {
-            close = snapper.find { $0.role == kAXMenuItemRole && $0.title == "Close" && $0.frame.width > 0 }
-            return close != nil
+            let before = try stage.screenPicture("pin-before")
+            let wrong = before.wrongCells(in: inside(placed), of: placed, scale: stage.scale, origin: CGPoint(x: area.minX - page.minX, y: area.minY - page.minY))
+            try expect(wrong == 0, "The pin doesn't show the capture: \(wrong) of its squares have the wrong colour")
+
+            try expect(snapper.quit(), "Snapper didn't quit")
+            try snapper.start()
+            do { try waitFor("the pin to return", timeout: 10) { pin() != nil } } catch {
+                throw Failure("The pin didn't come back after a restart")
+            }
+            let returned = pin()!
+            problems.attempt {
+                try expect(returned == placed, "After a restart the pin is at \(returned.origin), not where it was left, \(placed.origin)")
+                let after = try stage.screenPicture("pin-after")
+                let changed = after.differences(from: before, in: inside(placed).scaled(by: stage.scale))
+                try expect(changed == 0, "\(changed) of the pin's pixels changed after a restart")
+                stage.note("The pin came back in the same place with the same pixels")
+            }
+
+            Input.rightClick(CGPoint(x: returned.midX.rounded(), y: returned.midY.rounded()))
+            try clickInMenu("Close")
+            do { try waitFor("the pin to close") { pin() == nil } } catch {
+                throw Failure("Choosing Close in the pin's menu didn't close it")
+            }
+            try expect(snapper.quit(), "Snapper didn't quit")
+            try snapper.start()
+            // Pins return while Snapper starts, before its menu bar icon is ready.
+            try expect(pin() == nil, "The closed pin came back after a restart")
+            stage.note("The closed pin stayed closed")
         }
-        close?.click()
-        try waitFor("the pin to close") { pin() == nil }
-        try expect(snapper.quit(), "Snapper didn't quit")
-        try snapper.start()
-        // Pins return while Snapper starts, before its menu bar icon is ready.
-        try expect(pin() == nil, "The closed pin came back after a restart")
-        stage.note("The closed pin stayed closed")
         try problems.finish()
     }
 }

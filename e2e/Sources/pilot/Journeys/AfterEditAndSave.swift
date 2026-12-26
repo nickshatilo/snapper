@@ -85,7 +85,8 @@ extension Journey {
         try waitFor("the cover to appear") {
             guard let screen = try? stage.screenPicture("editor") else { return false }
             let middle = CGPoint(x: corner.x + inCrop(cover).midX, y: corner.y + inCrop(cover).midY)
-            return screen.isBlack(CGRect(x: middle.x - 20, y: middle.y - 5, width: 40, height: 10).scaled(by: stage.scale))
+            // Dark is enough here. Whether it is solid is for the file to say.
+            return screen.isBlack(CGRect(x: middle.x - 20, y: middle.y - 5, width: 40, height: 10).scaled(by: stage.scale), upTo: 60)
         }
 
         Input.press(kVK_ANSI_S, .maskCommand)
@@ -140,11 +141,11 @@ extension Pixels {
     }
 
     /// Whether every pixel is black, with nothing showing through.
-    func isBlack(_ rect: CGRect) -> Bool {
+    func isBlack(_ rect: CGRect, upTo limit: Int = 2) -> Bool {
         for y in max(0, Int(rect.minY))..<min(height, Int(rect.maxY)) {
             for x in max(0, Int(rect.minX))..<min(width, Int(rect.maxX)) {
                 let pixel = rgba(x: x, y: y)
-                if max(pixel.r, pixel.g, pixel.b) > 2 || pixel.a != 255 { return false }
+                if max(pixel.r, pixel.g, pixel.b) > limit || pixel.a != 255 { return false }
             }
         }
         return true
