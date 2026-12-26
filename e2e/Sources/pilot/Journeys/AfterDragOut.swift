@@ -72,14 +72,18 @@ extension Journey {
             let window = try FinderWindow(folder: stage.folder.appendingPathComponent(name))
             defer { window.close() }
             try dragThumbnail(to: window.middle)
-            let drag = NSPasteboard(name: .drag)
-            stage.note("Finder was offered files \(drag.readObjects(forClasses: [NSURL.self]) ?? []) and promised \(drag.string(forType: .init("com.apple.pasteboard.promised-file-name")) ?? "nothing")")
             do {
                 try waitFor("Finder", timeout: 10) { !window.files.isEmpty && window.files.allSatisfy { Pixels(file: $0) != nil } }
             } catch {
                 let names = window.files.map(\.lastPathComponent)
                 throw Failure(names.isEmpty ? "Dropping the thumbnail in a Finder window made no file"
                     : "Dropping the thumbnail in a Finder window made \(names), not a picture")
+            }
+            // Only after a saved capture has landed. Without a file, reading this
+            // asks Snapper for the picture while Finder is still asking.
+            if isSaved {
+                let offered = NSPasteboard(name: .drag).readObjects(forClasses: [NSURL.self]) as? [URL] ?? []
+                stage.note("Finder was offered \(offered.map(\.path))")
             }
             try check(window.files, from: "Finder")
         }
