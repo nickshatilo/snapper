@@ -176,12 +176,12 @@ final class AreaSelectorWindowController {
 
         isTakingSnapshot = true
         let start = ProcessInfo.processInfo.systemUptime
-        if !NSApp.isActive {
-            earlyKeys = EarlyKeys { [weak self] key in
-                switch key {
-                case .enter: self?.pressReturn()
-                case .escape: self?.cancel()
-                }
+        // Whether or not Snapper seems active: it does while the palette has the
+        // keyboard, which then goes back to the app in front.
+        earlyKeys = EarlyKeys { [weak self] key in
+            switch key {
+            case .enter: self?.pressReturn()
+            case .escape: self?.cancel()
             }
         }
         // Snapshot first, present after: once Snapper activates, the user's
