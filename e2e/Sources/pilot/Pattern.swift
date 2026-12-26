@@ -59,8 +59,10 @@ struct Pixels {
 
     init?(file: URL) {
         // Read at once: a source made from a path reads it bit by bit, and the
-        // file can be replaced meanwhile.
+        // file can be replaced meanwhile. A PNG still being written can already
+        // open, with its end missing.
         guard let data = try? Data(contentsOf: file),
+              file.pathExtension != "png" || data.suffix(8).starts(with: Data("IEND".utf8)),
               let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
         self.init(image)
