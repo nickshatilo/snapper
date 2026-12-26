@@ -28,9 +28,7 @@ private extension Stage {
         NSPasteboard.general.clearContents()
         let clipboard = NSPasteboard.general.changeCount
 
-        let windows = snapper.windows.count
-        Input.press(kVK_ANSI_5, [.maskCommand, .maskShift])
-        try waitFor("the palette") { self.snapper.windows.count > windows }
+        try openPalette()
         Input.press(kVK_ANSI_5)
         Input.press(kVK_Return)
         try waitFor("the area selector") { self.selectorIsOpen }
@@ -47,10 +45,6 @@ private extension Stage {
         try waitFor("the status message") { self.statusMessageIsShown }
         try waitFor("the status message to go") { !self.statusMessageIsShown }
         try expect(frontApp == front, "Another app came to the front after copying")
-    }
-
-    var statusMessageIsShown: Bool {
-        snapper.windows.contains { $0.layer == Int(CGWindowLevelForKey(.statusWindow)) && $0.frame.height == 58 }
     }
 
     /// The owner of the frontmost normal window.

@@ -3,7 +3,7 @@ import XCTest
 
 final class AreaSelectorTests: XCTestCase {
     /// Two displays side by side, the left one with a negative origin.
-    private let displays = CGRect(x: -100, y: 0, width: 300, height: 200)
+    private let displays = [CGRect(x: -100, y: 0, width: 100, height: 200), CGRect(x: 0, y: 0, width: 200, height: 200)]
     private let frame = AreaFrame(rect: CGRect(x: 20, y: 40, width: 100, height: 60))
 
     func testPressingTheFrameTakesHoldOfItsSidesOrItsMiddle() {
@@ -40,11 +40,27 @@ final class AreaSelectorTests: XCTestCase {
         XCTAssertEqual(restored.rect(on: [laptop, screen("monitor", -1600, 0, 1600, 900)]),
                        CGRect(x: -1500, y: 500, width: 300, height: 200), "It moves with its display")
         XCTAssertNil(restored.rect(on: [laptop]))
-        XCTAssertNil(restored.rect(on: [laptop, screen("monitor", 1000, 100, 350, 900)]))
+        XCTAssertNil(
+            restored.rect(on: [laptop, screen("monitor", 1000, 100, 350, 900), screen("third", 1350, 100, 900, 900)]),
+            "It must not reach onto a neighbour when its own display gets smaller"
+        )
+        XCTAssertNil(LastArea(CGRect(x: 900, y: 200, width: 400, height: 100), on: [laptop, monitor]))
+    }
 
-        let across = try XCTUnwrap(LastArea(CGRect(x: 900, y: 200, width: 400, height: 100), on: [laptop, monitor]))
-        XCTAssertNotNil(across.rect(on: [laptop, monitor]))
-        XCTAssertNil(across.rect(on: [monitor]))
+    func testAnOpenAreaNeverLeavesTheDisplays() throws {
+        // Nothing is above the short display on the right.
+        let uneven = [CGRect(x: 0, y: 0, width: 1000, height: 800), CGRect(x: 1000, y: 0, width: 600, height: 400)]
+        let tall = AreaFrame(rect: CGRect(x: 850, y: 700, width: 100, height: 60))
+        XCTAssertEqual(tall.dragged(.init(), by: CGPoint(x: 160, y: 0), within: uneven).rect,
+                       CGRect(x: 994, y: 700, width: 100, height: 60))
+        XCTAssertEqual(tall.dragged(.init(), by: CGPoint(x: 500, y: 0), within: uneven).rect,
+                       CGRect(x: 1350, y: 394, width: 100, height: 60), "The short display is nearer now")
+
+        let across = AreaFrame(rect: CGRect(x: 900, y: 500, width: 400, height: 200))
+        let narrow = across.dragged(.init(x: -1), by: CGPoint(x: 300, y: 0), within: uneven).rect
+        XCTAssertEqual(narrow, CGRect(x: 994, y: 500, width: 306, height: 200))
+        XCTAssertEqual(AreaFrame.visiblePart(of: narrow, on: uneven), CGRect(x: 994, y: 500, width: 6, height: 200))
+        XCTAssertNil(AreaFrame.visiblePart(of: CGRect(x: 1100, y: 500, width: 50, height: 50), on: uneven))
     }
 
     func testFullScreenCaptureUsesTheDisplayTheMouseIsOn() {

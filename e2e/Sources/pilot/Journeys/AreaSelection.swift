@@ -14,6 +14,16 @@ extension Stage {
         Input.pause(0.3)
     }
 
+    func openPalette() throws {
+        let windows = snapper.windows.count
+        Input.press(kVK_ANSI_5, [.maskCommand, .maskShift])
+        try waitFor("the palette") { self.snapper.windows.count > windows }
+    }
+
+    var statusMessageIsShown: Bool {
+        snapper.windows.contains { $0.layer == Int(CGWindowLevelForKey(.statusWindow)) && $0.frame.height == 58 }
+    }
+
     /// Waits for the next saved capture and fails unless it shows `area` of
     /// the page exactly, both in points on the screen.
     func expectCapture(of area: CGRect, after earlier: [URL], what: String) throws {
@@ -58,7 +68,7 @@ extension Journey {
         Input.drag(from: area.origin, to: CGPoint(x: area.minX - 20, y: area.minY - 12))
         area = CGRect(x: area.minX - 20, y: area.minY - 12, width: area.width + 20, height: area.height + 12)
         let middle = CGPoint(x: area.midX.rounded(), y: area.midY.rounded())
-        Input.drag(from: middle, to: CGPoint(x: middle.x + 15, y: middle.y + 9))
+        Input.flick(from: middle, to: CGPoint(x: middle.x + 15, y: middle.y + 9))
         area = area.offsetBy(dx: 15, dy: 9)
         try expect(stage.selectorIsOpen, "The area didn't stay open")
 
@@ -104,6 +114,20 @@ extension Journey {
         Input.press(kVK_ANSI_4, [.maskCommand, .maskShift])
         Input.press(kVK_Return)
         try stage.expectCapture(of: area, after: files, what: "The area repeated after a restart")
+        files = stage.savedFiles
+
+        // Copy text has no last area to repeat and leaves this one alone.
+        try stage.openPalette()
+        Input.press(kVK_ANSI_5)
+        Input.press(kVK_Return)
+        try waitFor("the area selector") { stage.selectorIsOpen }
+        Input.pause(0.3)
+        Input.press(kVK_Return)
+        Input.drag(from: CGPoint(x: 520, y: 430), to: CGPoint(x: 700, y: 520))
+        try waitFor("the status message", timeout: 30) { stage.statusMessageIsShown }
+        try stage.openSelector()
+        Input.press(kVK_Return)
+        try stage.expectCapture(of: area, after: files, what: "The area repeated after Copy text")
         files = stage.savedFiles
 
         // A resolution or display change is the same as an area that is too far out.

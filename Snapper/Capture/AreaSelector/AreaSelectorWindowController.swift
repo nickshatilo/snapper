@@ -147,7 +147,14 @@ final class AreaSelectorWindowController {
     }
 
     /// `showsCursor` keeps the cursor of this moment in a frozen screen.
-    func show(freezeScreen: Bool, showMagnifier: Bool = false, retinaScale: Bool = true, showsCursor: Bool = false) {
+    /// `offersLastArea` lets Return capture the last area again.
+    func show(
+        freezeScreen: Bool,
+        showMagnifier: Bool = false,
+        retinaScale: Bool = true,
+        showsCursor: Bool = false,
+        offersLastArea: Bool = false
+    ) {
         didFinish = false
         didClose = false
         self.freezeScreen = freezeScreen
@@ -155,7 +162,7 @@ final class AreaSelectorWindowController {
         focusRestorer = FocusRestorer.captureCurrentFocus()
         frozenSnapshot = nil
         installKeyMonitor()
-        lastArea = LastArea.load()?.rect(on: LastArea.Screen.connected)
+        lastArea = offersLastArea ? LastArea.load()?.rect(on: LastArea.Screen.connected) : nil
         repeatsWhenReady = false
         earlyReturnKey = lastArea == nil ? nil : EarlyReturnKey { [weak self] in self?.repeatLastArea() }
 
@@ -272,12 +279,7 @@ final class AreaSelectorWindowController {
                 return nil
             }
             if event.type == .keyDown, event.keyCode == 53 { // Escape
-                if self.drag != nil, self.area == nil {
-                    self.drag = nil
-                    self.updateSelectionAcrossOverlays()
-                } else {
-                    self.finish(with: nil)
-                }
+                self.cancel()
                 return nil
             }
             if event.type == .keyDown, [36, 76].contains(event.keyCode), self.area == nil, self.lastArea != nil {
@@ -288,6 +290,16 @@ final class AreaSelectorWindowController {
                 return self.adjust(with: event) ? nil : event
             }
             return event
+        }
+    }
+
+    /// Escape drops an unfinished drag first, and otherwise closes the selector.
+    private func cancel() {
+        if drag != nil, area == nil {
+            drag = nil
+            updateSelectionAcrossOverlays()
+        } else {
+            finish(with: nil)
         }
     }
 
@@ -309,10 +321,12 @@ final class AreaSelectorWindowController {
         guard drag == nil, grab == nil else { return true }
         // Resizing keeps the top left corner where it is.
         let grip = event.modifierFlags.contains(.option) ? AreaFrame.Grip(x: 1, y: -1) : AreaFrame.Grip()
-        area = area?.dragged(grip, by: offset, within: displayBounds)
+        area = area?.dragged(grip, by: offset, within: screens)
         updateSelectionAcrossOverlays()
         return true
     }
+
+    private var screens: [CGRect] { Array(overlayScreenFrames.values) }
 
     private func repeatLastArea() {
         guard let lastArea, !didFinish, drag == nil, area == nil else { return }
@@ -354,9 +368,7 @@ final class AreaSelectorWindowController {
             return true
         case .leftMouseDragged:
             if let grab {
-                let offset = CGPoint(x: screenPoint.x - grab.start.x, y: screenPoint.y - grab.start.y)
-                area = grab.original.dragged(grab.grip, by: offset, within: displayBounds)
-                updateSelectionAcrossOverlays()
+                adjust(grab, to: screenPoint)
                 updateMagnifierAcrossOverlays(at: grab.grip.resizes ? screenPoint : nil)
                 return true
             }
@@ -367,6 +379,8 @@ final class AreaSelectorWindowController {
             return true
         case .leftMouseUp:
             if let grab {
+                // A quick flick ends past the last drag event.
+                adjust(grab, to: screenPoint)
                 self.grab = nil
                 updateMagnifierAcrossOverlays(at: nil)
                 updateCursor(at: screenPoint)
@@ -377,7 +391,7 @@ final class AreaSelectorWindowController {
             completed.update(to: screenPoint, within: displayBounds)
             drag = nil
 
-            if AreaFrame.isLargeEnough(completed.rect) {
+            if let part = AreaFrame.visiblePart(of: completed.rect, on: screens), AreaFrame.isLargeEnough(part) {
                 // Drawing again while adjusting replaces the open area.
                 if area == nil, !event.modifierFlags.contains(.option) {
                     select(completed.rect)
@@ -403,8 +417,17 @@ final class AreaSelectorWindowController {
         }
     }
 
-    private func select(_ rect: CGRect) {
-        LastArea(rect, on: LastArea.Screen.connected)?.save()
+    private func adjust(_ grab: Grab, to screenPoint: CGPoint) {
+        let offset = CGPoint(x: screenPoint.x - grab.start.x, y: screenPoint.y - grab.start.y)
+        area = grab.original.dragged(grab.grip, by: offset, within: screens)
+        updateSelectionAcrossOverlays()
+    }
+
+    private func select(_ drawn: CGRect) {
+        // Displays of different heights leave empty space beside each other.
+        // An early Return comes before there are overlays to ask.
+        let screens = overlayViews.isEmpty ? NSScreen.screens.map(\.frame) : self.screens
+        guard let rect = AreaFrame.visiblePart(of: drawn, on: screens) else { return }
         overlayViews.forEach { $0.clear() }
         let frozenImage = freezeScreen ? frozenSnapshot?.image(for: rect, retinaScale: retinaScale) : nil
         finish(with: AreaSelectionResult(
@@ -465,10 +488,8 @@ final class AreaSelectorWindowController {
             }
             return screenScale
         }.max() ?? 1.0) : 1
-        let pixelSize = CGSize(
-            width: globalRect.width * globalScale,
-            height: globalRect.height * globalScale
-        )
+        let captured = AreaFrame.visiblePart(of: globalRect, on: screens) ?? globalRect
+        let pixelSize = CGSize(width: captured.width * globalScale, height: captured.height * globalScale)
 
         for overlayView in overlayViews {
             guard let screenFrame = overlayScreenFrames[ObjectIdentifier(overlayView)] else { continue }

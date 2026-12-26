@@ -83,6 +83,17 @@ enum Input {
         return released
     }
 
+    /// Drags so fast that the last stretch comes only with letting go.
+    static func flick(from start: CGPoint, to end: CGPoint) {
+        move(to: start)
+        pause(0.1)
+        mouse(.leftMouseDown, start)
+        pause(0.05)
+        mouse(.leftMouseDragged, CGPoint(x: ((start.x + end.x) / 2).rounded(), y: ((start.y + end.y) / 2).rounded()))
+        mouse(.leftMouseUp, end)
+        pause(0.05)
+    }
+
     static func pause(_ seconds: Double) { usleep(useconds_t(seconds * 1_000_000)) }
 
     private static func post(_ key: Int, down: Bool, _ flags: CGEventFlags, isRepeat: Bool = false) {
