@@ -132,10 +132,10 @@ struct Element {
 
     var role: String { read(kAXRoleAttribute) ?? "" }
     var subrole: String { read(kAXSubroleAttribute) ?? "" }
-    var isEnabled: Bool { read(kAXEnabledAttribute) ?? false }
     var title: String { read(kAXTitleAttribute) ?? "" }
     var label: String { read(kAXDescriptionAttribute) ?? "" }
     var value: String { read(kAXValueAttribute) ?? "" }
+    var isEnabled: Bool { read(kAXEnabledAttribute) ?? false }
     var children: [Element] { (read(kAXChildrenAttribute) as [AXUIElement]?)?.map(Element.init) ?? [] }
 
     var menuBarIcon: Element? {

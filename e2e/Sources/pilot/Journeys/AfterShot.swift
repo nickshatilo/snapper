@@ -39,6 +39,23 @@ extension Stage {
     }
 }
 
+/// Failures that don't stop a journey, so one bug can't hide the checks after
+/// it. The journey still fails, with all of them.
+final class Problems {
+    private let stage: Stage
+    private var found: [String] = []
+    init(_ stage: Stage) { self.stage = stage }
+
+    func attempt(_ step: () throws -> Void) {
+        do { try step() } catch {
+            stage.note("Failed: \(error)")
+            found.append("\(error)")
+        }
+    }
+
+    func finish() throws { try expect(found.isEmpty, found.joined(separator: "; ")) }
+}
+
 /// Text a person, or anybody they send the picture to, could read in it.
 func readText(in file: URL) throws -> String {
     let request = VNRecognizeTextRequest()

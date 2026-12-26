@@ -26,16 +26,21 @@ extension Journey {
 
         // Not under the thumbnails or the Dock on the smallest screen.
         let move = CGVector(dx: -150, dy: 130)
-        let grip = CGPoint(x: first.midX.rounded(), y: first.midY.rounded())
-        Input.drag(from: grip, to: CGPoint(x: grip.x + move.dx, y: grip.y + move.dy))
-        do {
-            try waitFor("the pin to move") {
-                guard let now = pin() else { return false }
-                return abs(now.minX - first.minX - move.dx) <= 3 && abs(now.minY - first.minY - move.dy) <= 3
+        func drag(by part: String, at grip: CGPoint) throws {
+            Input.drag(from: grip, to: CGPoint(x: grip.x + move.dx, y: grip.y + move.dy))
+            do {
+                try waitFor("the pin to move") {
+                    guard let now = pin() else { return false }
+                    return abs(now.minX - first.minX - move.dx) <= 3 && abs(now.minY - first.minY - move.dy) <= 3
+                }
+            } catch {
+                throw Failure("Dragging the pin by its \(part) didn't move it with the mouse: it went from \(first.origin) to \(pin().map { "\($0.origin)" } ?? "nowhere")")
             }
-        } catch {
-            throw Failure("The pin didn't follow the mouse by \(move.dx), \(move.dy): it went from \(first) to \(pin().map { "\($0)" } ?? "nowhere")")
         }
+        let problems = Problems(stage)
+        problems.attempt { try drag(by: "middle", at: CGPoint(x: first.midX.rounded(), y: first.midY.rounded())) }
+        // Its invisible title bar can move it too. The rest needs it moved.
+        if pin() == first { try drag(by: "top edge", at: CGPoint(x: first.midX.rounded(), y: first.minY + 10)) }
         let placed = pin()!
         stage.note("Dragged to \(placed)")
 
@@ -49,13 +54,16 @@ extension Journey {
         do { try waitFor("the pin to return", timeout: 10) { pin() != nil } } catch {
             throw Failure("The pin didn't come back after a restart")
         }
-        try expect(pin() == placed, "After a restart the pin is at \(pin()!), not where it was left, \(placed)")
-        let after = try stage.screenPicture("pin-after")
-        let changed = after.differences(from: before, in: inside(placed).scaled(by: stage.scale))
-        try expect(changed == 0, "\(changed) of the pin's pixels changed after a restart")
-        stage.note("The pin came back in the same place with the same pixels")
+        let returned = pin()!
+        problems.attempt {
+            try expect(returned == placed, "After a restart the pin is at \(returned.origin), not where it was left, \(placed.origin)")
+            let after = try stage.screenPicture("pin-after")
+            let changed = after.differences(from: before, in: inside(placed).scaled(by: stage.scale))
+            try expect(changed == 0, "\(changed) of the pin's pixels changed after a restart")
+            stage.note("The pin came back in the same place with the same pixels")
+        }
 
-        Input.rightClick(CGPoint(x: placed.midX.rounded(), y: placed.midY.rounded()))
+        Input.rightClick(CGPoint(x: returned.midX.rounded(), y: returned.midY.rounded()))
         try snapper.wait(for: "Close", role: kAXMenuItemRole).click()
         try waitFor("the pin to close") { pin() == nil }
         try expect(snapper.quit(), "Snapper didn't quit")
@@ -63,6 +71,7 @@ extension Journey {
         // Pins return while Snapper starts, before its menu bar icon is ready.
         try expect(pin() == nil, "The closed pin came back after a restart")
         stage.note("The closed pin stayed closed")
+        try problems.finish()
     }
 }
 

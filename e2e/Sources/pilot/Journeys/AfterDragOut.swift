@@ -4,24 +4,27 @@ import AppKit
 /// picture, one that a drag removes, and a drag that moves the saved file away.
 extension Journey {
     static let dragOutSaved = Journey(name: "drag-out-saved", title: "Drag a saved capture into an app and a Finder window") { stage in
-        try dragOut(stage)
-        try expect(stage.savedFiles.count == 1, "Dragging the capture out took its file away from the save folder")
+        // The two journeys capture different places, so neither can pass with
+        // a file the other one left behind.
+        try dragOut(stage, area: CGRect(x: 91, y: 117, width: 420, height: 308), isSaved: true)
     }
 
     static let dragOutUnsaved = Journey(
         name: "drag-out-unsaved", title: "Drag a capture that has no file into an app and a Finder window",
         settings: ["saveToFile": false]
     ) { stage in
-        try dragOut(stage)
-        try expect(stage.savedFiles.isEmpty, "Snapper saved a file although Save to File is off")
+        try dragOut(stage, area: CGRect(x: 142, y: 163, width: 412, height: 316), isSaved: false)
     }
 
-    private static func dragOut(_ stage: Stage) throws {
+    private static func dragOut(_ stage: Stage, area: CGRect, isSaved: Bool) throws {
         let page = CGRect(x: 60, y: 80, width: 640, height: 480)
-        let area = CGRect(x: 91, y: 117, width: 300, height: 220)
         try stage.snapper.start()
         try stage.openPage(page)
+        // Snapper's previews are at most 300 px wide, so one of those is noticed.
         try stage.captureArea(area)
+        if isSaved { _ = try stage.nextSavedFile(after: []) }
+        _ = try stage.newestThumbnail()
+        let saved = stage.savedFiles
 
         func check(_ files: [URL], from place: String) throws {
             for file in files {
@@ -33,29 +36,36 @@ extension Journey {
             }
         }
 
-        // Both places are checked even if the first fails: they take a
-        // dragged picture in different ways, so one says little of the other.
-        var problems: [String] = []
-        func attempt(_ step: () throws -> Void) {
-            do { try step() } catch {
-                stage.note("Failed: \(error)")
-                problems.append("\(error)")
-            }
+        func dragThumbnail(to point: CGPoint) throws {
+            let thumbnail = try stage.newestThumbnail()
+            Input.move(to: thumbnail)
+            // Its buttons show that it has noticed the mouse.
+            _ = try stage.snapper.wait(for: "Pin", role: kAXButtonRole)
+            let drags = NSPasteboard(name: .drag).changeCount
+            Input.drag(from: thumbnail, to: point, steps: 60, hold: 0.7)
+            try expect(NSPasteboard(name: .drag).changeCount != drags, "Dragging the thumbnail didn't start a drag")
         }
 
-        attempt {
+        // Both places are checked even if the first fails: they take a
+        // dragged picture in different ways, so one says little of the other.
+        let problems = Problems(stage)
+        problems.attempt {
             let target = try DropTarget(folder: stage.folder.appendingPathComponent("app"))
             defer { target.close() }
-            Input.drag(from: try stage.newestThumbnail(), to: target.middle, steps: 60, hold: 0.7)
+            try dragThumbnail(to: target.middle)
             let files = try target.wait()
             stage.note("The app was offered \(target.offered)")
             try expect(!files.isEmpty, "The app got no file or picture from the drag, only \(target.offered)")
             try check(files, from: "The app")
         }
-        attempt {
-            let window = try FinderWindow(folder: stage.folder.appendingPathComponent("finder"))
+        problems.attempt {
+            // Its own name, so a window left from the other journey isn't used.
+            let name = isSaved ? "Saved drops" : "Unsaved drops"
+            let window = try FinderWindow(folder: stage.folder.appendingPathComponent(name))
             defer { window.close() }
-            Input.drag(from: try stage.newestThumbnail(), to: window.middle, steps: 60, hold: 0.7)
+            try dragThumbnail(to: window.middle)
+            let drag = NSPasteboard(name: .drag)
+            stage.note("Finder was offered files \(drag.readObjects(forClasses: [NSURL.self]) ?? []) and promised \(drag.string(forType: .init("com.apple.pasteboard.promised-file-name")) ?? "nothing")")
             do {
                 try waitFor("Finder", timeout: 10) { !window.files.isEmpty && window.files.allSatisfy { Pixels(file: $0) != nil } }
             } catch {
@@ -65,7 +75,11 @@ extension Journey {
             }
             try check(window.files, from: "Finder")
         }
-        try expect(problems.isEmpty, problems.joined(separator: "; "))
+        problems.attempt {
+            let now = stage.savedFiles
+            try expect(now == saved, "The save folder had \(saved.map(\.lastPathComponent)) before the drags and \(now.map(\.lastPathComponent)) after")
+        }
+        try problems.finish()
     }
 }
 

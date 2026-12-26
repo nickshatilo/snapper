@@ -66,6 +66,12 @@ enum Input {
         mouse(.rightMouseUp, point, button: .right)
     }
 
+    /// Turns the wheel where the mouse is. Below zero shows what is further down.
+    static func scroll(_ points: Int32) {
+        CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 1, wheel1: points, wheel2: 0, wheel3: 0)?
+            .post(tap: .cghidEventTap)
+    }
+
     /// Drags in steps, as a hand does; `hold` waits before letting go, which
     /// drops into other apps need. Returns when the button was released.
     @discardableResult
