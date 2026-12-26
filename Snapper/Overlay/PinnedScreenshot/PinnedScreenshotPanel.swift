@@ -1,6 +1,6 @@
 import AppKit
 
-final class PinnedScreenshotPanel: NSPanel {
+final class PinnedScreenshotPanel: FloatingPanel {
     /// A locked pin stays where it is and lets clicks through to the app below.
     var isLocked = false {
         didSet {
@@ -101,8 +101,7 @@ final class PinnedScreenshotPanel: NSPanel {
         return NSSize(width: halfWidth * factor, height: halfHeight * factor)
     }
 
-    override var canBecomeKey: Bool { !isLocked }
-    override var canBecomeMain: Bool { false }
+    override var canBecomeKey: Bool { !isLocked && super.canBecomeKey }
 
     override func sendEvent(_ event: NSEvent) {
         // The lock button lies under the invisible title bar, which can keep

@@ -68,6 +68,27 @@ extension Journey {
         try waitFor("the pin") { pin() != nil }
 
         try expectNoClickBelow("an unlocked pin")
+        let clicked = pin()!.frame
+        Input.press(kVK_RightArrow, .maskShift)
+        try waitFor("an arrow key to move the clicked pin") { pin()?.frame == clicked.offsetBy(dx: 10, dy: 0) }
+        Hand.scroll(-30)
+        try waitFor("scrolling to fade the pin") { (pin()?.alpha ?? 1) < 0.9 }
+        Hand.scroll(60)
+        try waitFor("scrolling to bring the pin back") { (pin()?.alpha ?? 0) > 0.99 }
+
+        // Back in the app below, closing the palette must not give the pin the keyboard.
+        Input.click(CGPoint(x: page.minX.rounded() + 20, y: page.maxY.rounded() - 20))
+        let windows = snapper.windows.count
+        Input.press(kVK_ANSI_5, [.maskCommand, .maskShift])
+        try waitFor("the palette") { snapper.windows.count > windows }
+        Input.press(kVK_Escape)
+        try waitFor("the palette to close") { snapper.windows.count == windows }
+        let left = pin()!.frame
+        Input.press(kVK_RightArrow, .maskShift)
+        Input.pause(0.5)
+        try expect(pin()?.frame == left, "The pin took the keyboard when the palette closed")
+        stage.note("The pin has the keyboard after a click, and only then")
+
         try choose("Lock")
         _ = try snapper.wait(for: "Locked. Hold ⌘ to grab it.")
         try waitFor("the hint to leave") { snapper.find("Locked. Hold ⌘ to grab it.") == nil }

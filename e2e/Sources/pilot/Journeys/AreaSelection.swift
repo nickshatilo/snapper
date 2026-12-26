@@ -84,6 +84,26 @@ extension Stage {
         }
     }
 
+    /// Closing one of Snapper's windows must not move the keyboard to a
+    /// thumbnail, which nobody asked for.
+    func cancelPalette() throws {
+        try expect(snapper.thumbnails != nil, "There is no thumbnail to take the keyboard")
+        for attempt in 1...3 {
+            try openPalette()
+            Input.pause(0.3)
+            let before = keysOnPage.count
+            Input.press(kVK_Escape)
+            Input.pause(0.1)
+            Input.press(kVK_Return)
+            _ = try? waitFor("Return", timeout: 1) { self.keysOnPage.count > before }
+            try expect(
+                keysOnPage.dropFirst(before).elementsEqual([kVK_Return]),
+                "After closing palette \(attempt), the page got \(Array(keysOnPage.dropFirst(before))), not Return. \(appWithKeyboard) has the keyboard"
+            )
+        }
+        note("Return reached the page after closing the palette")
+    }
+
     /// The menu bar and the window order don't tell: Snapper changes neither.
     private var appWithKeyboard: String {
         var value: CFTypeRef?
@@ -192,6 +212,7 @@ extension Journey {
         try expect(stage.keysOnPage == keys, "Return reached the page: \(stage.keysOnPage.dropFirst(keys.count))")
         files = stage.savedFiles
 
+        try stage.cancelPalette()
         try stage.cancelWhileOpening()
         try expect(stage.savedFiles == files, "Escape or the Return after it made a capture")
 

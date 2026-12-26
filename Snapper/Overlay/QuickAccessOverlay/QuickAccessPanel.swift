@@ -1,6 +1,6 @@
 import AppKit
 
-final class QuickAccessPanel: NSPanel {
+final class QuickAccessPanel: FloatingPanel {
     var onKeyChange: ((Bool) -> Void)?
 
     override init(
@@ -20,9 +20,6 @@ final class QuickAccessPanel: NSPanel {
         self.hasShadow = false
         self.ignoresMouseEvents = false
     }
-
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
 
     override func becomeKey() {
         super.becomeKey()
