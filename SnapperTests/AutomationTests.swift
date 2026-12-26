@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import Snapper
 
@@ -32,5 +33,60 @@ final class AutomationTests: XCTestCase {
         for link in unknown {
             XCTAssertNil(URLCommand(try XCTUnwrap(URL(string: link))), link)
         }
+    }
+
+    /// Journeys can't run a shortcut without someone adding it in the app first.
+    @MainActor
+    func testActionsEndWithWhatWasCapturedOrAnError() async throws {
+        let center = NotificationCenter()
+        let pasteboard = NSPasteboard.withUniqueName()
+        let suite = "AutomationTests-\(UUID().uuidString)"
+        let appState = AppState(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
+        defer {
+            pasteboard.releaseGlobally()
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+        }
+        var isGranted = true
+        let automation = Automation(notificationCenter: center, pasteboard: pasteboard) { isGranted }
+        var capture: () -> Void = {}
+        let starts = center.publisher(for: .startCapture).sink { _ in
+            appState.isCapturing = true
+            DispatchQueue.main.async { capture(); appState.isCapturing = false }
+        }
+        defer { starts.cancel() }
+        func assertError(_ expected: AutomationError, _ action: () async throws -> Void) async {
+            do { try await action(); XCTFail("expected \(expected)") } catch { XCTAssertEqual(error as? AutomationError, expected) }
+        }
+
+        // The first one is asked for before Snapper is ready.
+        let early = Task { try await automation.picture(.area) }
+        await Task.yield()
+        automation.start(appState: appState)
+        await assertError(.nothingCaptured) { _ = try await early.value }
+        await assertError(.noText) { _ = try await automation.text() }
+
+        let image = EditorFixTests.Bitmap(width: 8, height: 6).image()
+        let result = CaptureResult(
+            image: image, mode: .area, timestamp: Date(), sourceRect: .zero, windowName: nil, applicationName: nil, scale: 1
+        )
+        capture = {
+            let id = UUID()
+            center.post(name: .captureCompleted, object: CaptureCompletedInfo(recordID: id, result: result, thumbnail: nil, isSaving: false))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                center.post(name: .captureSaved, object: CaptureSavedInfo(recordID: id, result: result, file: nil, thumbnailURL: nil))
+            }
+        }
+        let file = try await automation.picture(.area)
+        XCTAssertEqual(NSBitmapImageRep(data: file.data)?.pixelsWide, 8)
+
+        capture = { PasteboardHelper.copyText("Lakeside", to: pasteboard) }
+        let text = try await automation.text()
+        XCTAssertEqual(text, "Lakeside")
+
+        appState.isCapturing = true
+        await assertError(.busy) { _ = try await automation.picture(.area) }
+        appState.isCapturing = false
+        isGranted = false
+        await assertError(.needsScreenRecording) { _ = try await automation.text() }
     }
 }

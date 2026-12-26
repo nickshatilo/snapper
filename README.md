@@ -58,6 +58,8 @@ Open these links from a script, a launcher or a web page. Each does what its sho
 
 Links always count down before a full screen capture, because any web page can open one. **Escape** cancels it.
 
+The Shortcuts app has the same captures as actions. Each returns its picture, or its text, for the next action. Cancelling a capture stops the shortcut.
+
 Text recognition and history stay on your Mac. To hide sensitive details, use **Solid cover** and review the exported image. The original capture and its history entry can still contain the text.
 
 <details>

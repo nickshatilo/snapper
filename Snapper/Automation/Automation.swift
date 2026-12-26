@@ -1,16 +1,25 @@
 import AppKit
 
-/// Starts what links ask for, the same way the keyboard shortcuts do.
+/// Starts what links and the Shortcuts app ask for, the same way the keyboard
+/// shortcuts do.
 @MainActor
 final class Automation {
     static let shared = Automation()
 
     let notificationCenter: NotificationCenter
+    let pasteboard: NSPasteboard
+    let isScreenCaptureGranted: () -> Bool
     private var appState: AppState?
     private var waitingForLaunch: [CheckedContinuation<AppState, Never>] = []
 
-    init(notificationCenter: NotificationCenter = .default) {
+    init(
+        notificationCenter: NotificationCenter = .default,
+        pasteboard: NSPasteboard = .general,
+        isScreenCaptureGranted: @escaping () -> Bool = PermissionChecker.isScreenCaptureGranted
+    ) {
         self.notificationCenter = notificationCenter
+        self.pasteboard = pasteboard
+        self.isScreenCaptureGranted = isScreenCaptureGranted
     }
 
     /// Call once everything that takes captures exists.
@@ -20,7 +29,8 @@ final class Automation {
         waitingForLaunch = []
     }
 
-    /// A link can be what starts Snapper, and then arrives before it is ready.
+    /// A link or an action can be what starts Snapper, and then arrives before
+    /// it is ready.
     func launched() async -> AppState {
         if let appState { return appState }
         return await withCheckedContinuation { waitingForLaunch.append($0) }
