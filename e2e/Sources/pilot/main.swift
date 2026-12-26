@@ -18,6 +18,11 @@ let journeys: [Journey] = [
     .pinsClickThrough,
     .editorTools,
     .editorOpen,
+    .windowCapture,
+    .screenCapture,
+    .scrollList,
+    .scrollSafari,
+    .copyText,
 ]
 
 let arguments = Array(CommandLine.arguments.dropFirst())
