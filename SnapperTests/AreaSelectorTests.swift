@@ -96,6 +96,8 @@ final class AreaSelectorTests: XCTestCase {
         wait(0.05)
         XCTAssertEqual(held, [.enter, .escape])
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        XCTAssertEqual(held, [.enter, .escape], "One pressed just before is still on its way")
+        wait(0.4)
         XCTAssertEqual(held, [], "Snapper has the keyboard now")
 
         enterIsDown = true

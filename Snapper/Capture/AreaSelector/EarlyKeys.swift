@@ -5,8 +5,8 @@ import Carbon.HIToolbox
 /// selector has the keyboard they would go to the app in front, where Return
 /// could send a half-written message.
 ///
-/// They are taken from every app, so never for long: until `release()`,
-/// Snapper becoming active or `limit`, whichever comes first.
+/// They are taken from every app, so never for long: until `release()`, just
+/// after Snapper becomes active or `limit`, whichever comes first.
 final class EarlyKeys {
     enum Key: Int {
         case enter = 36
@@ -45,7 +45,11 @@ final class EarlyKeys {
         schedule(every: limit, repeats: false) { [weak self] _ in self?.release() }
         activation = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: nil
-        ) { [weak self] _ in self?.release() }
+        ) { [weak self] _ in
+            // A key pressed just before is still on its way here as a held one,
+            // and would be lost if it were given back at once.
+            self?.schedule(every: 0.25, repeats: false) { _ in self?.release() }
+        }
     }
 
     deinit { release() }

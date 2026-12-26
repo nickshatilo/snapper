@@ -175,7 +175,7 @@ final class AreaSelectorWindowController {
         if !NSApp.isActive {
             earlyKeys = EarlyKeys { [weak self] key in
                 switch key {
-                case .enter: self?.repeatLastArea()
+                case .enter: self?.pressReturn()
                 case .escape: self?.cancel()
                 }
             }
@@ -293,8 +293,8 @@ final class AreaSelectorWindowController {
                 self.cancel()
                 return nil
             }
-            if event.type == .keyDown, [36, 76].contains(event.keyCode), self.area == nil, self.lastArea != nil {
-                if self.drag == nil, !event.isARepeat { self.repeatLastArea() }
+            if event.type == .keyDown, [36, 76].contains(event.keyCode), self.area != nil || self.lastArea != nil {
+                if !event.isARepeat { self.pressReturn() }
                 return nil
             }
             if event.type == .keyDown, self.area != nil {
@@ -314,15 +314,18 @@ final class AreaSelectorWindowController {
         }
     }
 
-    /// Return captures the open area, arrow keys move it and Option with an
-    /// arrow key resizes it. Returns whether the key was one of these.
+    /// Return captures the open area, or the last one with nothing drawn.
+    private func pressReturn() {
+        guard drag == nil, grab == nil else { return }
+        if let area { select(area.rect) } else { repeatLastArea() }
+    }
+
+    /// Arrow keys move the open area and Option with an arrow key resizes it.
+    /// Returns whether the key was one of these.
     private func adjust(with event: NSEvent) -> Bool {
         let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
         let offset: CGPoint
         switch event.keyCode {
-        case 36, 76:
-            if let area, drag == nil, grab == nil, !event.isARepeat { select(area.rect) }
-            return true
         case 123: offset = CGPoint(x: -step, y: 0)
         case 124: offset = CGPoint(x: step, y: 0)
         case 125: offset = CGPoint(x: 0, y: -step)
@@ -340,7 +343,7 @@ final class AreaSelectorWindowController {
     private var screens: [CGRect] { Array(overlayScreenFrames.values) }
 
     private func repeatLastArea() {
-        guard let lastArea, !didFinish, drag == nil, area == nil else { return }
+        guard let lastArea, !didFinish else { return }
         guard !isTakingSnapshot else {
             repeatsWhenReady = true
             return
