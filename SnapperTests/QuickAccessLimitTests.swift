@@ -160,6 +160,18 @@ final class QuickAccessLimitTests: XCTestCase {
         XCTAssertFalse(manager.isSavingAll, "Save All must work again after a failure")
     }
 
+    func testSaveAllGivesNothingUpForACutOffFile() async throws {
+        addUnsaved()
+        let token = observeSaves { _ in XCTFail("history would delete its copy") }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        await withFailingWrites(past: 24) { await manager.saveAllUnsaved() }
+
+        XCTAssertEqual(try savedFiles(), [])
+        XCTAssertTrue(manager.captures[0].isOnlyCopy)
+        XCTAssertTrue(manager.captures[0].resolvedImage() === image)
+    }
+
     func testCapturesAddedAndRemovedDuringSaveAll() async throws {
         let ids = (0..<21).map { _ in addUnsaved() }
         var arrived: UUID?

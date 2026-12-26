@@ -11,9 +11,8 @@ enum ImageUtils {
         }
     }
 
-    /// `scale` is the source display's backing scale. It is written as DPI
-    /// metadata so a retina capture read back from disk keeps its on-screen
-    /// point size instead of being treated as twice as large.
+    /// Returns false, leaving whatever was at `url`, unless the whole file was
+    /// written. ImageIO's own file output can call a cut-off file a success.
     static func save(
         _ image: CGImage,
         to url: URL,
@@ -21,22 +20,19 @@ enum ImageUtils {
         jpegQuality: Double = 0.9,
         scale: CGFloat = 1
     ) -> Bool {
-        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, identifier(for: format), 1, nil) else {
-            return false
-        }
-        return encode(image, to: destination, format: format, jpegQuality: jpegQuality, scale: scale)
+        encodedData(image, format: format, jpegQuality: jpegQuality, scale: scale).map { save($0, to: url) } ?? false
     }
 
-    static func encodedData(_ image: CGImage, format: ImageFormat, scale: CGFloat) -> Data? {
+    static func save(_ data: Data, to url: URL) -> Bool {
+        (try? data.write(to: url, options: .atomic)) != nil
+    }
+
+    /// `scale` is the source display's backing scale. It is written as DPI
+    /// metadata so a retina capture read back from disk keeps its on-screen
+    /// point size instead of being treated as twice as large.
+    static func encodedData(_ image: CGImage, format: ImageFormat, jpegQuality: Double = 0.9, scale: CGFloat) -> Data? {
         let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(data, identifier(for: format), 1, nil),
-              encode(image, to: destination, format: format, jpegQuality: 0.9, scale: scale) else { return nil }
-        return data as Data
-    }
-
-    private static func encode(
-        _ image: CGImage, to destination: CGImageDestination, format: ImageFormat, jpegQuality: Double, scale: CGFloat
-    ) -> Bool {
+        guard let destination = CGImageDestinationCreateWithData(data, identifier(for: format), 1, nil) else { return nil }
         var properties: [CFString: Any] = [:]
         if format == .jpeg {
             properties[kCGImageDestinationLossyCompressionQuality] = jpegQuality
@@ -48,7 +44,7 @@ enum ImageUtils {
         }
 
         CGImageDestinationAddImage(destination, image, properties as CFDictionary)
-        return CGImageDestinationFinalize(destination)
+        return CGImageDestinationFinalize(destination) ? data as Data : nil
     }
 
     /// Decodes an image file's own pixels together with the backing scale

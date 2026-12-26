@@ -17,9 +17,7 @@ struct HistoryOriginals {
 
     func save(_ png: Data, for recordID: UUID) -> SavedFile? {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        // Atomic, so a crash can't leave half an image behind.
-        guard (try? isRealFolder()) == true,
-              (try? png.write(to: url(for: recordID), options: .atomic)) != nil else { return nil }
+        guard (try? isRealFolder()) == true, ImageUtils.save(png, to: url(for: recordID)) else { return nil }
         return SavedFile(url(for: recordID))
     }
 

@@ -2,6 +2,19 @@ import AppKit
 import XCTest
 @testable import Snapper
 
+/// Makes writes past `bytes` in any file fail, as on a full disk, while `body` runs.
+@MainActor
+func withFailingWrites<T>(past bytes: Int, _ body: () async throws -> T) async rethrows -> T {
+    signal(SIGXFSZ, SIG_IGN)
+    var original = rlimit()
+    getrlimit(RLIMIT_FSIZE, &original)
+    var limited = original
+    limited.rlim_cur = rlim_t(bytes)
+    setrlimit(RLIMIT_FSIZE, &limited)
+    defer { setrlimit(RLIMIT_FSIZE, &original) }
+    return try await body()
+}
+
 /// A capture is shown first, then copied and saved behind its thumbnail.
 @MainActor
 final class CaptureSaveTests: XCTestCase {
@@ -120,6 +133,34 @@ final class CaptureSaveTests: XCTestCase {
         let history = HistoryManager(storeURL: directory.appendingPathComponent("History.store"))
         let record = CaptureRecord(id: id, captureType: "area", width: 40, height: 30, filePath: "")
         XCTAssertEqual(ImageUtils.loadImage(at: history.imageURL(for: record))?.image.width, 40)
+    }
+
+    // MARK: - Failing writes
+
+    func testCutOffFileIsNotASavedCapture() async throws {
+        let existing = directory.appendingPathComponent("existing.png")
+        try Data("earlier version".utf8).write(to: existing)
+        for format in ImageFormat.allCases {
+            await withFailingWrites(past: 24) {
+                XCTAssertFalse(ImageUtils.save(image, to: existing, format: format), "\(format)")
+            }
+            XCTAssertEqual(try Data(contentsOf: existing), Data("earlier version".utf8), "\(format)")
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted(), ["Saves", "existing.png"])
+
+            var options = options()
+            options.format = format
+            let encoded = ImageUtils.encodedData(image, format: format, scale: 1)
+            for exportData in [nil, encoded] {
+                let saved = await withFailingWrites(past: 24) {
+                    CaptureCoordinator.save(
+                        result(), recordID: UUID(), thumbnail: nil, exportData: exportData,
+                        options: options, historyDirectory: directory, keepsCopy: false
+                    )
+                }
+                XCTAssertNil(saved.file, "\(format)")
+                XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: saves.path), [], "no placeholder may stay")
+            }
+        }
     }
 
     // MARK: - Helpers

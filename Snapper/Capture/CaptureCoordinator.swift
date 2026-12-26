@@ -334,11 +334,10 @@ final class CaptureCoordinator {
                     .appendingPathComponent(filename)
                     .appendingPathExtension(options.format.fileExtension)
             ) {
-                if let exportData, (try? exportData.write(to: url)) != nil {
-                    file = SavedFile(url)
-                } else if ImageUtils.save(
-                    result.image, to: url, format: options.format, jpegQuality: options.jpegQuality, scale: result.scale
-                ) {
+                let data = exportData ?? ImageUtils.encodedData(
+                    result.image, format: options.format, jpegQuality: options.jpegQuality, scale: result.scale
+                )
+                if let data, ImageUtils.save(data, to: url) {
                     file = SavedFile(url)
                 } else {
                     try? FileManager.default.removeItem(at: url)
@@ -429,7 +428,7 @@ struct CaptureSavedInfo {
     /// Nil when "Save to File" is off or the file couldn't be written.
     let file: SavedFile?
     /// Kept in history when there is no file, unless that failed too.
-    let copy: SavedFile?
+    var copy: SavedFile?
     let thumbnailURL: URL?
 
     /// Of the file or the copy; 0 without either.
