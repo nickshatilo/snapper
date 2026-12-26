@@ -64,7 +64,7 @@ struct HistoryBrowserView: View {
             Button("Remove", role: .destructive, action: deleteSelected)
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Saved screenshots will stay on disk.")
+            Text("Saved screenshots will stay on disk. Captures that are only in History will be deleted.")
         }
     }
 
@@ -155,7 +155,11 @@ struct HistoryBrowserView: View {
     }
 
     private func item(_ record: CaptureRecord, grid: Bool) -> some View {
-        FileAvailability(path: record.filePath) { status in
+        FileAvailability(
+            path: historyManager.imageURL(for: record).path,
+            isSaved: !record.filePath.isEmpty,
+            hasImage: record.fileSize > 0
+        ) { status, available in
             let selected = library.selectedRecords.contains(record.id)
             let layout = grid ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
                               : AnyLayout(HStackLayout(spacing: 12))
@@ -189,7 +193,7 @@ struct HistoryBrowserView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    Menu { recordActions(record, available: status == nil) } label: {
+                    Menu { recordActions(record, available: available) } label: {
                         Image(systemName: "ellipsis.circle").font(.title3)
                     }
                     .menuStyle(.borderlessButton)
@@ -212,7 +216,7 @@ struct HistoryBrowserView: View {
             .contentShape(Rectangle())
             .onTapGesture { toggleSelection(record) }
             .accessibilityAction(named: selected ? "Deselect" : "Select") { toggleSelection(record) }
-            .contextMenu { recordActions(record, available: status == nil) }
+            .contextMenu { recordActions(record, available: available) }
         }
     }
 
@@ -226,8 +230,8 @@ struct HistoryBrowserView: View {
 
     @ViewBuilder
     private func recordActions(_ record: CaptureRecord, available: Bool) -> some View {
-        // Captures that were never saved, or whose file was moved or deleted
-        // since, have nothing to open, reveal or copy.
+        // Captures whose file was moved or deleted since, and unsaved ones
+        // from before History kept copies, have nothing to open or copy.
         Button("Open in Editor") {
             if let loaded = loadImage(for: record) {
                 NotificationCenter.default.post(
@@ -240,7 +244,7 @@ struct HistoryBrowserView: View {
         Button("Show in Finder") {
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: record.filePath)])
         }
-        .disabled(!available)
+        .disabled(!available || record.filePath.isEmpty)
         Button("Copy") {
             if let loaded = loadImage(for: record) {
                 PasteboardHelper.copyImage(
@@ -253,7 +257,7 @@ struct HistoryBrowserView: View {
         }
         .disabled(!available)
         Divider()
-        // Only the history entry goes away; the screenshot file is kept.
+        // The history entry goes away; a saved screenshot file is kept.
         Button("Remove from History", role: .destructive) {
             removeThumbnailFromCache(for: record)
             historyManager.delete(record)
@@ -264,7 +268,7 @@ struct HistoryBrowserView: View {
     /// so Retina captures keep their on-screen size in the editor and when
     /// pasted.
     private func loadImage(for record: CaptureRecord) -> (image: CGImage, scale: CGFloat)? {
-        ImageUtils.loadImage(at: URL(fileURLWithPath: record.filePath))
+        ImageUtils.loadImage(at: historyManager.imageURL(for: record))
     }
 
     private func deleteSelected() {
@@ -284,17 +288,20 @@ struct HistoryBrowserView: View {
 
 private struct FileAvailability<Content: View>: View {
     let path: String
-    @ViewBuilder let content: (String?) -> Content
+    /// Whether `path` is the user's screenshot file, not History's own copy.
+    let isSaved: Bool
+    /// Whether an image was ever written to `path`.
+    let hasImage: Bool
+    @ViewBuilder let content: (_ status: String?, _ available: Bool) -> Content
     @State private var missing = false
     @State private var refresh = 0
 
     var body: some View {
-        content(path.isEmpty ? "Not saved to disk" : missing ? "File missing" : nil)
+        content(status, !missing && (isSaved || hasImage))
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 refresh += 1
             }
-            .task(id: Check(path: path, refresh: refresh)) {
-                guard !path.isEmpty else { return }
+            .task(id: Check(path: path, hasImage: hasImage, refresh: refresh)) {
                 let exists = await Task.detached(priority: .utility) { [path] in
                     FileManager.default.fileExists(atPath: path)
                 }.value
@@ -302,8 +309,14 @@ private struct FileAvailability<Content: View>: View {
             }
     }
 
+    private var status: String? {
+        if isSaved { return missing ? "File missing" : nil }
+        return missing || !hasImage ? "Not saved to disk" : "Only in History"
+    }
+
     private struct Check: Hashable {
         let path: String
+        let hasImage: Bool
         let refresh: Int
     }
 }

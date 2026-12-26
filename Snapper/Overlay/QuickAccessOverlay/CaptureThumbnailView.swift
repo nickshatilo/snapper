@@ -66,9 +66,9 @@ struct CaptureThumbnailView: View {
             }
             // With "Save to File" off the capture only lives in memory, so
             // there is nothing to reveal yet; offer to save it instead.
-            if let url = capture.savedURL {
+            if capture.hasFile {
                 OverlayIconButton(icon: "folder", tooltip: "Show in Finder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                    manager.showInFinder(capture)
                 }
             } else {
                 OverlayIconButton(icon: "square.and.arrow.down", tooltip: "Save…") {
@@ -87,20 +87,10 @@ struct CaptureThumbnailView: View {
             OverlayIconButton(icon: "pencil", tooltip: "Edit") {
                 manager.openInEditor(capture)
             }
-            OverlayIconButton(icon: "trash", tooltip: capture.savedURL == nil ? "Discard capture" : "Move to Trash") {
-                do {
-                    try capture.trashSavedFile()
-                } catch QuickAccessCapture.TrashError.fileChanged {
-                    PasteboardHelper.showStatus("File changed. Check Finder before deleting.", systemImage: "exclamationmark.triangle", on: manager.screen)
-                    return
-                } catch {
-                    PasteboardHelper.showStatus("Couldn’t move to Trash", systemImage: "exclamationmark.triangle", on: manager.screen)
-                    return
-                }
-                manager.removeCapture(capture.id)
-                NotificationCenter.default.post(name: .deleteHistoryRecord, object: capture.recordID)
+            OverlayIconButton(icon: "trash", tooltip: capture.hasFile ? "Move to Trash" : "Discard capture") {
+                manager.discard(capture)
             }
-            if capture.savedURL != nil {
+            if capture.hasFile {
                 OverlayIconButton(icon: "xmark", tooltip: "Dismiss") {
                     manager.removeCapture(capture.id)
                 }

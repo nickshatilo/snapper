@@ -92,7 +92,7 @@ final class HistoryLibraryTests: XCTestCase {
             image: EditorFixTests.Bitmap(width: 4, height: 4).image(), mode: .area, timestamp: Date(),
             sourceRect: .zero, windowName: nil, applicationName: nil, scale: 1
         )
-        manager.saveCapture(result: result, savedURL: nil, thumbnailURL: nil, recordID: id)
+        manager.saveCapture(result: result, recordID: id)
         flushMainQueue()
         return id
     }

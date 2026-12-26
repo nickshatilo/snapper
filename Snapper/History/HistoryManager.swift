@@ -4,11 +4,24 @@ import SwiftData
 
 final class HistoryManager {
     let modelContainer: ModelContainer
+    /// The store's folder, which also holds the files kept for its records.
+    private let directory: URL
+    private let originals: HistoryOriginals
+    /// False while the store can't be opened. A copy made then would outlive
+    /// the only record of it.
+    let keepsCopies: Bool
+    /// Captures whose files are still being written, unless they were deleted
+    /// meanwhile. Tells a record that was deleted from one that wasn't stored.
+    private var savesInProgress: Set<UUID> = []
 
     init(storeURL: URL = Constants.App.historyDirectory.appendingPathComponent("History.store")) {
+        directory = storeURL.deletingLastPathComponent()
+        originals = HistoryOriginals(historyDirectory: directory)
         let schema = Schema([CaptureRecord.self])
         do {
             modelContainer = try ModelContainer(for: schema, configurations: [ModelConfiguration(url: storeURL)])
+            keepsCopies = true
+            MainActor.assumeIsolated { repairInterruptedSaves() }
             return
         } catch {
             print("History store failed to load: \(error)")
@@ -23,11 +36,13 @@ final class HistoryManager {
             print("Moved the unusable history store aside; starting a new one.")
             if let fresh = try? ModelContainer(for: schema, configurations: [ModelConfiguration(url: storeURL)]) {
                 modelContainer = fresh
+                keepsCopies = true
                 return
             }
         }
 
         print("Using in-memory history for this session.")
+        keepsCopies = false
         do {
             modelContainer = try ModelContainer(
                 for: schema,
@@ -124,45 +139,75 @@ final class HistoryManager {
         return true
     }
 
-    func saveCapture(
-        result: CaptureResult,
-        savedURL: URL?,
-        thumbnailURL: URL?,
-        recordID: UUID = UUID(),
-        fileSize: Int? = nil
-    ) {
-        let resolvedFileSize: Int
-        if let fileSize {
-            resolvedFileSize = max(0, fileSize)
-        } else {
-            resolvedFileSize = savedURL.flatMap { url in
-                (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-            } ?? 0
-        }
-
-        let captureType = result.mode.rawValue
-        let timestamp = result.timestamp
-        let width = result.width
-        let height = result.height
-        let filePath = savedURL?.path ?? ""
-        let thumbPath = thumbnailURL?.path
-        let appName = result.applicationName
-
-        DispatchQueue.main.async { [modelContainer] in
-            let record = CaptureRecord(
-                id: recordID,
-                timestamp: timestamp,
-                captureType: captureType,
-                width: width,
-                height: height,
-                filePath: filePath,
-                thumbnailPath: thumbPath,
-                fileSize: resolvedFileSize,
-                applicationName: appName
-            )
-            modelContainer.mainContext.insert(record)
-            try? modelContainer.mainContext.save()
+    /// Adds a capture that was just taken. Its files are still being written;
+    /// `captureSaved` fills them in.
+    func saveCapture(result: CaptureResult, recordID: UUID = UUID()) {
+        DispatchQueue.main.async { [self] in
+            savesInProgress.insert(recordID)
+            // Not the main context: after a failed save it finds records that
+            // aren't stored, and can call saving them a success.
+            let context = ModelContext(modelContainer)
+            context.insert(Self.makeRecord(for: result, id: recordID))
+            // `captureSaved` tries again if this fails.
+            try? context.save()
             NotificationCenter.default.post(name: .historyDidChange, object: nil)
+        }
+    }
+
+    private static func makeRecord(for result: CaptureResult, id: UUID) -> CaptureRecord {
+        CaptureRecord(
+            id: id,
+            timestamp: result.timestamp,
+            captureType: result.mode.rawValue,
+            width: result.width,
+            height: result.height,
+            filePath: "",
+            applicationName: result.applicationName
+        )
+    }
+
+    /// Points a record at the files written for it. Applied at once, so a
+    /// quit that waits for saves also waits for this. Returns `info` without
+    /// its copy if that isn't safe in history, because the record of it
+    /// couldn't be stored.
+    @MainActor
+    @discardableResult
+    func captureSaved(_ info: CaptureSavedInfo) -> CaptureSavedInfo {
+        let wasDeleted = savesInProgress.remove(info.recordID) == nil
+        let context = ModelContext(modelContainer)
+        defer { NotificationCenter.default.post(name: .historyDidChange, object: nil) }
+        do {
+            let record: CaptureRecord
+            if let stored = try Self.fetchRecord(info.recordID, in: context) {
+                record = stored
+            } else {
+                if wasDeleted {
+                    if info.copy == nil || removeOriginal(for: info.recordID, size: info.size) {
+                        if let thumbnailURL = info.thumbnailURL { Self.removeManagedFile(at: thumbnailURL) }
+                        return info
+                    }
+                    reportUndeletable(1)
+                }
+                record = Self.makeRecord(for: info.result, id: info.recordID)
+                context.insert(record)
+            }
+            record.thumbnailPath = info.thumbnailURL?.path
+            if record.filePath.isEmpty {
+                record.filePath = info.file?.url.path ?? ""
+                record.fileSize = info.size
+            } else {
+                // Already saved by hand from Quick Access.
+                _ = removeOriginal(for: info.recordID, size: info.size)
+            }
+            try context.save()
+            return info
+        } catch {
+            // Only a deletion removes the copy. It stays, but doesn't count.
+            guard info.copy != nil else { return info }
+            PasteboardHelper.showStatus("Couldn’t keep a copy in History", systemImage: "exclamationmark.triangle")
+            var info = info
+            info.copy = nil
+            return info
         }
     }
 
@@ -177,7 +222,7 @@ final class HistoryManager {
 
     /// Recognizes text in a saved capture and stores it on the record so
     /// history search can match on screenshot text. Call off the main thread,
-    /// after `saveCapture` (whose main-queue insert then precedes the lookup).
+    /// after `captureSaved`.
     /// Retain only the size needed for recognition while the job waits.
     func indexText(in image: CGImage, for recordID: UUID) {
         let ocrImage = Self.downscaledForOCR(image)
@@ -207,7 +252,7 @@ final class HistoryManager {
     @MainActor
     static func storeRecognizedText(_ text: String, for recordID: UUID, in modelContainer: ModelContainer) {
         // The record may also have been deleted while OCR ran.
-        guard let record = fetchRecord(recordID, in: modelContainer) else { return }
+        guard let record = try? fetchRecord(recordID, in: modelContainer.mainContext) else { return }
         record.ocrText = text
         try? modelContainer.mainContext.save()
         NotificationCenter.default.post(name: .historyDidChange, object: HistoryChange.recognizedText)
@@ -230,7 +275,7 @@ final class HistoryManager {
     private static func recordExists(_ recordID: UUID, in modelContainer: ModelContainer) -> Bool {
         DispatchQueue.main.sync {
             MainActor.assumeIsolated {
-                fetchRecord(recordID, in: modelContainer) != nil
+                (try? fetchRecord(recordID, in: modelContainer.mainContext)) != nil
             }
         }
     }
@@ -241,16 +286,22 @@ final class HistoryManager {
     }
 
     @MainActor
-    private static func fetchRecord(_ recordID: UUID, in modelContainer: ModelContainer) -> CaptureRecord? {
+    private static func fetchRecord(_ recordID: UUID, in context: ModelContext) throws -> CaptureRecord? {
         let predicate = #Predicate<CaptureRecord> { $0.id == recordID }
         let descriptor = FetchDescriptor<CaptureRecord>(predicate: predicate)
-        return try? modelContainer.mainContext.fetch(descriptor).first
+        return try context.fetch(descriptor).first
     }
 
-    private static let thumbnailDirectory = Constants.App.historyDirectory.appendingPathComponent("thumbnails")
+    private static func thumbnailDirectory(in directory: URL) -> URL {
+        directory.appendingPathComponent("thumbnails")
+    }
 
-    static func saveThumbnail(_ image: CGImage, for recordID: UUID) -> URL? {
-        let url = thumbnailDirectory.appendingPathComponent("\(recordID.uuidString).png")
+    private static func thumbnailURL(for recordID: UUID, in directory: URL) -> URL {
+        thumbnailDirectory(in: directory).appendingPathComponent("\(recordID.uuidString).png")
+    }
+
+    static func saveThumbnail(_ image: CGImage, for recordID: UUID, in directory: URL) -> URL? {
+        let url = thumbnailURL(for: recordID, in: directory)
 
         try? FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(),
@@ -262,6 +313,50 @@ final class HistoryManager {
         }
         try? FileManager.default.removeItem(at: url)
         return nil
+    }
+
+    // MARK: - Full-size copies
+
+    /// Where a record's full-size image is: its screenshot file, or the copy
+    /// kept here when it has none. The file may no longer exist.
+    func imageURL(for record: CaptureRecord) -> URL {
+        record.filePath.isEmpty ? originals.url(for: record.id) : URL(fileURLWithPath: record.filePath)
+    }
+
+    /// The app may have died after a copy was written and before its record
+    /// said so. Only records without any image are looked at.
+    @MainActor
+    private func repairInterruptedSaves() {
+        let context = modelContainer.mainContext
+        let interrupted = FetchDescriptor<CaptureRecord>(predicate: #Predicate { $0.filePath == "" && $0.fileSize == 0 })
+        for record in (try? context.fetch(interrupted)) ?? [] {
+            guard let copy = try? originals.copy(for: record.id) else { continue }
+            record.fileSize = copy.size
+            // The thumbnail is written before the copy.
+            record.thumbnailPath = Self.thumbnailURL(for: record.id, in: directory).path
+        }
+        if context.hasChanges { try? context.save() }
+    }
+
+    private func reportUndeletable(_ count: Int) {
+        PasteboardHelper.showStatus(
+            "Couldn’t delete \(count) capture\(count == 1 ? "" : "s")", systemImage: "exclamationmark.triangle"
+        )
+    }
+
+    @MainActor
+    private func removeOriginal(for recordID: UUID, size: Int) -> Bool {
+        originals.remove(for: recordID, size: size, savedFiles: filesSavedOverOriginals())
+    }
+
+    /// Screenshot files the user saved into the originals folder, which makes
+    /// them theirs even under the name of a copy.
+    @MainActor
+    private func filesSavedOverOriginals() -> [CaptureFileVersion] {
+        let descriptor = FetchDescriptor<CaptureRecord>(predicate: #Predicate { $0.filePath.contains("/originals/") })
+        return ((try? modelContainer.mainContext.fetch(descriptor)) ?? []).compactMap {
+            CaptureFileVersion(URL(fileURLWithPath: $0.filePath).resolvingSymlinksInPath())
+        }
     }
 
     @MainActor
@@ -277,14 +372,18 @@ final class HistoryManager {
     func updateFile(recordID: UUID, url: URL, fileSize: Int) {
         let filePath = url.path
         let resolvedFileSize = max(0, fileSize)
-        DispatchQueue.main.async { [modelContainer] in
+        DispatchQueue.main.async { [self] in
             let predicate = #Predicate<CaptureRecord> { $0.id == recordID }
             let descriptor = FetchDescriptor<CaptureRecord>(predicate: predicate)
             guard let record = try? modelContainer.mainContext.fetch(descriptor).first else { return }
 
+            let originalSize = record.filePath.isEmpty ? record.fileSize : 0
             record.filePath = filePath
             record.fileSize = resolvedFileSize
-            try? modelContainer.mainContext.save()
+            // The copy goes only once the store knows about the file.
+            if (try? modelContainer.mainContext.save()) != nil {
+                _ = removeOriginal(for: recordID, size: originalSize)
+            }
             NotificationCenter.default.post(name: .historyDidChange, object: nil)
         }
     }
@@ -294,6 +393,15 @@ final class HistoryManager {
     }
 
     func delete(recordID: UUID) {
+        DispatchQueue.main.async { [self] in
+            // A record that couldn't be stored leaves just its copy to delete.
+            do {
+                guard try Self.fetchRecord(recordID, in: modelContainer.mainContext) == nil else { return }
+                // A save still running must not bring it back.
+                savesInProgress.remove(recordID)
+                if !removeOriginal(for: recordID, size: 0) { reportUndeletable(1) }
+            } catch {}
+        }
         delete(matching: #Predicate<CaptureRecord> { $0.id == recordID })
     }
 
@@ -313,14 +421,16 @@ final class HistoryManager {
     }
 
     private func delete(matching predicate: Predicate<CaptureRecord>?) {
-        DispatchQueue.main.async { [modelContainer] in
+        DispatchQueue.main.async { [self] in
             let descriptor = FetchDescriptor<CaptureRecord>(predicate: predicate)
             guard let records = try? modelContainer.mainContext.fetch(descriptor), !records.isEmpty else { return }
 
             // A failed store write must not leave the surviving records with
-            // missing thumbnails. Read the paths before SwiftData invalidates
+            // missing images. Read the paths before SwiftData invalidates
             // the deleted objects, and only remove files after a successful save.
-            let thumbnails = records.compactMap { Self.managedThumbnail(for: $0, in: Self.thumbnailDirectory) }
+            let thumbnailDirectory = Self.thumbnailDirectory(in: directory)
+            let removed = records.map { (record: $0.copy(), thumbnail: Self.managedThumbnail(for: $0, in: thumbnailDirectory)) }
+            let savedFiles = filesSavedOverOriginals()
             let context = modelContainer.mainContext
             for record in records { context.delete(record) }
             do {
@@ -330,7 +440,22 @@ final class HistoryManager {
                 PasteboardHelper.showStatus("Couldn’t remove captures from history", systemImage: "exclamationmark.triangle")
                 return
             }
-            for url in thumbnails { Self.removeThumbnail(at: url) }
+            savesInProgress.subtract(removed.map(\.record.id))
+            var undeletable = 0
+            for (record, thumbnail) in removed {
+                let size = record.filePath.isEmpty ? record.fileSize : 0
+                if originals.remove(for: record.id, size: size, savedFiles: savedFiles) {
+                    if let thumbnail { Self.removeManagedFile(at: thumbnail) }
+                } else {
+                    // Don't hide a picture that anyone can still open.
+                    context.insert(record)
+                    undeletable += 1
+                }
+            }
+            if undeletable > 0 {
+                try? context.save()
+                reportUndeletable(undeletable)
+            }
             NotificationCenter.default.post(name: .historyDidChange, object: nil)
         }
     }
@@ -346,8 +471,8 @@ final class HistoryManager {
         return thumbnail
     }
 
-    static func removeThumbnail(at url: URL) {
-        // A replaced thumbnail path must never recursively delete a directory.
+    static func removeManagedFile(at url: URL) {
+        // A replaced path must never recursively delete a directory.
         guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return }
         try? FileManager.default.removeItem(at: url)
     }
