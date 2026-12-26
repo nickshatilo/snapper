@@ -211,49 +211,88 @@ final class HistoryManager {
         }
     }
 
-    /// One OCR at a time, so a burst of captures doesn't run several Vision
-    /// requests in parallel. The recognition task runs at utility priority
-    /// because Vision serializes requests, and text the user is waiting for
-    /// would otherwise wait on background-priority work.
-    private let ocrQueue = DispatchQueue(label: "com.snapper.history.ocr", qos: .background)
-    /// Keep a queued RGBA image near or below 64 MiB, even for long pages.
+    // MARK: - Text in captures
+
+    /// Records whose text is still to be read, newest last. Only their IDs, as
+    /// a burst of captures can wait for hours on a slow Mac.
+    private var unread: [UUID] = []
+    private var isReadingText = false
+    /// Replaced in tests.
+    var recognizeText: (CGImage) async throws -> String = TextRecognitionService.recognizeText
+    /// Keep the RGBA image that is read near or below 64 MiB, even for long pages.
     private static let ocrMaxPixels: CGFloat = 16 * 1024 * 1024
     private static let ocrMaxWidth: CGFloat = 2400
+    /// How far back `readMissedText` looks.
+    private static let missedTextDays = 7
 
-    /// Recognizes text in a saved capture and stores it on the record so
-    /// history search can match on screenshot text. Call off the main thread,
-    /// after `captureSaved`.
-    /// Retain only the size needed for recognition while the job waits.
-    func indexText(in image: CGImage, for recordID: UUID) {
-        let ocrImage = Self.downscaledForOCR(image)
-        ocrQueue.async { [modelContainer] in
-            // Skip records deleted while this job was queued.
-            guard Self.recordExists(recordID, in: modelContainer) else { return }
+    /// Reads the text in a capture, so history search can match on it. Call
+    /// after `captureSaved`: the picture is loaded from disk when its turn comes.
+    @MainActor
+    func readText(of recordID: UUID) {
+        unread.append(recordID)
+        readNextTexts()
+    }
 
-            let recognized = OCRResultBox()
-            let done = DispatchSemaphore(value: 0)
-            Task.detached(priority: .utility) {
-                recognized.text = try? await TextRecognitionService.recognizeText(in: ocrImage)
-                done.signal()
-            }
-            done.wait()
-
-            let text = recognized.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard !text.isEmpty else { return }
-
+    /// Continues with captures that were never read because the app quit first.
+    ///
+    /// Before 2.1 a capture without any text looked the same as one that was
+    /// never read, so all of these would be read again. Reading only the last
+    /// few days finds what was missed recently without working through years.
+    func readMissedText() {
+        DispatchQueue.global(qos: .utility).async { [self] in
+            let start = Date(timeIntervalSinceNow: -86_400 * Double(Self.missedTextDays))
+            let missed = FetchDescriptor<CaptureRecord>(
+                predicate: #Predicate { $0.ocrText == nil && $0.timestamp > start }, sortBy: [SortDescriptor(\.timestamp)]
+            )
+            let recordIDs = ((try? ModelContext(modelContainer).fetch(missed)) ?? []).map(\.id)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    Self.storeRecognizedText(text, for: recordID, in: modelContainer)
+                    self.unread.insert(contentsOf: recordIDs, at: 0)
+                    self.readNextTexts()
                 }
             }
         }
     }
 
+    /// One capture at a time, so a burst doesn't run several Vision requests in
+    /// parallel. At utility priority because Vision serializes requests, and
+    /// text the user is waiting for would otherwise wait on background-priority
+    /// work.
+    @MainActor
+    private func readNextTexts() {
+        guard !isReadingText else { return }
+        isReadingText = true
+        Task(priority: .utility) { @MainActor in
+            while let recordID = unread.popLast() {
+                // It may have been deleted, or read already.
+                guard let record = try? Self.fetchRecord(recordID, in: modelContainer.mainContext),
+                      record.ocrText == nil else { continue }
+                let url = imageURL(for: record), size = record.fileSize
+                let text = await Task.detached(priority: .utility) { [recognizeText] () -> String? in
+                    guard let image = Self.loadForOCR(url, size: size) else { return nil }
+                    return try? await recognizeText(image)
+                }.value
+                if let text { Self.storeRecognizedText(text, for: recordID, in: modelContainer) }
+            }
+            isReadingText = false
+        }
+    }
+
+    /// Nil when the file was moved, or isn't the one Snapper wrote any more.
+    private static func loadForOCR(_ url: URL, size: Int) -> CGImage? {
+        autoreleasepool {
+            guard SavedFile(url)?.size == size else { return nil }
+            return ImageUtils.loadImage(at: url).map { downscaledForOCR($0.image) }
+        }
+    }
+
+    /// An empty text means the capture was read and has none; nil means it was
+    /// never read.
     @MainActor
     static func storeRecognizedText(_ text: String, for recordID: UUID, in modelContainer: ModelContainer) {
         // The record may also have been deleted while OCR ran.
         guard let record = try? fetchRecord(recordID, in: modelContainer.mainContext) else { return }
-        record.ocrText = text
+        record.ocrText = text.trimmingCharacters(in: .whitespacesAndNewlines)
         try? modelContainer.mainContext.save()
         NotificationCenter.default.post(name: .historyDidChange, object: HistoryChange.recognizedText)
     }
@@ -270,19 +309,6 @@ final class HistoryManager {
             height: max(1, (height * scale).rounded())
         )
         return ImageUtils.resize(image, to: size) ?? image
-    }
-
-    private static func recordExists(_ recordID: UUID, in modelContainer: ModelContainer) -> Bool {
-        DispatchQueue.main.sync {
-            MainActor.assumeIsolated {
-                (try? fetchRecord(recordID, in: modelContainer.mainContext)) != nil
-            }
-        }
-    }
-
-    /// Written by the OCR task before it signals, read after the wait.
-    private final class OCRResultBox: @unchecked Sendable {
-        var text: String?
     }
 
     @MainActor
