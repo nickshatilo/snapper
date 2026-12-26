@@ -3,11 +3,7 @@ import AppKit
 /// Catches: a pin that shows the wrong pixels, won't move, forgets its place or
 /// picture when Snapper quits, or comes back after it was closed.
 extension Journey {
-    static let pins = Journey(
-        name: "pins", title: "Pin a capture, move it, and restart Snapper",
-        // Or its second start asks whether to check for updates, on top of the page.
-        settings: ["SUEnableAutomaticChecks": false]
-    ) { stage in
+    static let pins = Journey(name: "pins", title: "Pin a capture, move it, and restart Snapper") { stage in
         let snapper = stage.snapper
         let page = CGRect(x: 60, y: 80, width: 640, height: 560)
         // On the page's grid, so its squares stay sharp at the pin's half size.
