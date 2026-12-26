@@ -34,6 +34,9 @@ verify_app() {
   spctl --assess --type execute --verbose=4 "$app"
   xcrun stapler validate "$app"
 
+  # A build for "this Mac" instead of any Mac silently drops Intel support.
+  lipo "$app/Contents/MacOS/Snapper" -verify_arch arm64 x86_64
+
   local plist="$app/Contents/Info.plist"
   test "$(plutil -extract CFBundlePackageType raw "$plist")" = "APPL"
   test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$VERSION"

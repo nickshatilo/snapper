@@ -18,18 +18,39 @@ final class SpotlightAnnotation: Annotation {
     }
 
     func render(in context: CGContext) {
+        Self.dim(around: [self], in: context)
+    }
+
+    /// Draws annotations in order. Spotlights share one dim layer, drawn at the
+    /// topmost of them, so that one spotlight never darkens another.
+    static func render(_ annotations: [any Annotation], in context: CGContext) {
+        let spotlights = annotations.compactMap { $0 as? SpotlightAnnotation }
+        for annotation in annotations {
+            guard annotation is SpotlightAnnotation else {
+                annotation.render(in: context)
+                continue
+            }
+            if annotation === spotlights.last { dim(around: spotlights, in: context) }
+        }
+    }
+
+    private static func dim(around spotlights: [SpotlightAnnotation], in context: CGContext) {
         context.saveGState()
 
         // Get canvas bounds from the clip bounding box
         let canvasBounds = context.boundingBoxOfClipPath
 
-        // Dim everything except the spotlight rect. The even-odd clip keeps
-        // the pixels inside `rect` untouched — a `.clear` fill here would
-        // erase the already-composited base image, not just the dim layer.
-        context.addRect(canvasBounds)
-        context.addRect(rect)
-        context.clip(using: .evenOdd)
-        context.setFillColor(NSColor.black.withAlphaComponent(dimOpacity).cgColor)
+        // Dim everything except the spotlight rects. The even-odd clips keep
+        // the pixels inside them untouched — a `.clear` fill here would erase
+        // the already-composited base image, not just the dim layer. One clip
+        // per rect, since a shared path would dim where two overlap.
+        for spotlight in spotlights {
+            context.addRect(canvasBounds)
+            context.addRect(spotlight.rect)
+            context.clip(using: .evenOdd)
+        }
+        let opacity = spotlights.map(\.dimOpacity).max() ?? 0
+        context.setFillColor(NSColor.black.withAlphaComponent(opacity).cgColor)
         context.fill(canvasBounds)
 
         context.restoreGState()

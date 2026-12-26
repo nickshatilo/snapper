@@ -6,6 +6,23 @@ final class EditorRenderingTests: XCTestCase {
     private typealias Bitmap = EditorFixTests.Bitmap
     private let bounds = CGRect(x: 0, y: 0, width: 40, height: 40)
 
+    func testSpotlightsDoNotDarkenEachOther() throws {
+        let source = Bitmap(width: 40, height: 40)
+        source.fill(bounds, r: 1, g: 1, b: 1)
+        let state = CanvasState(image: source.image())
+        state.annotations = [
+            SpotlightAnnotation(rect: CGRect(x: 2, y: 2, width: 14, height: 14), dimOpacity: 0.6),
+            SpotlightAnnotation(rect: CGRect(x: 10, y: 10, width: 14, height: 14), dimOpacity: 0.6),
+        ]
+        let result = Bitmap(width: 40, height: 40)
+        result.context.draw(try XCTUnwrap(state.renderFinalImage()), in: bounds)
+
+        XCTAssertEqual(result.pixel(x: 5, y: 5).r, 255)
+        XCTAssertEqual(result.pixel(x: 13, y: 13).r, 255, "Overlap stays lit")
+        XCTAssertEqual(result.pixel(x: 21, y: 21).r, 255)
+        XCTAssertEqual(Int(result.pixel(x: 34, y: 34).r), 102, accuracy: 3, "Dimmed once, not twice")
+    }
+
     func testDefaultCropLeavesOriginalImageAndUndoHistoryIntact() {
         let original = Bitmap(width: 40, height: 40).image()
         let state = CanvasState(image: original)
