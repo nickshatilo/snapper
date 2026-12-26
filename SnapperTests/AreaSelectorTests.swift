@@ -57,16 +57,30 @@ final class AreaSelectorTests: XCTestCase {
         XCTAssertNil(ScreenCaptureService.displayIndex(at: .zero, in: []))
     }
 
-    func testAnUpdateKeepsAllDisplaysForPeopleWhoHadThem() {
-        for (usedBefore, expected) in [(true, true), (false, false)] {
+    func testAnUpdateKeepsAllDisplaysForPeopleWhoHadThem() throws {
+        func captureAllDisplays(_ setUp: (UserDefaults, URL) throws -> Void) throws -> Bool {
             let suite = "AreaSelectorTests.\(UUID().uuidString)"
-            let defaults = UserDefaults(suiteName: suite)!
-            defer { defaults.removePersistentDomain(forName: suite) }
-            if usedBefore { defaults.set(true, forKey: Constants.Keys.hasLaunchedBefore) }
-            XCTAssertEqual(AppState(defaults: defaults).captureAllDisplays, expected)
-            // The next launch comes after setup.
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            let history = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+            try FileManager.default.createDirectory(at: history, withIntermediateDirectories: true)
+            defer {
+                defaults.removePersistentDomain(forName: suite)
+                try? FileManager.default.removeItem(at: history)
+            }
+            try setUp(defaults, history)
+            let first = AppState(defaults: defaults, historyDirectory: history).captureAllDisplays
+            // By the next launch, a new user has finished setup and has a store.
             defaults.set(true, forKey: Constants.Keys.hasLaunchedBefore)
-            XCTAssertEqual(AppState(defaults: defaults).captureAllDisplays, expected)
+            try Data().write(to: history.appendingPathComponent("History.store"))
+            XCTAssertEqual(AppState(defaults: defaults, historyDirectory: history).captureAllDisplays, first)
+            return first
         }
+        XCTAssertFalse(try captureAllDisplays { _, _ in })
+        XCTAssertTrue(try captureAllDisplays { defaults, _ in defaults.set(true, forKey: Constants.Keys.hasLaunchedBefore) })
+        // They closed the welcome window without finishing it.
+        XCTAssertTrue(try captureAllDisplays { defaults, _ in defaults.set(false, forKey: Constants.Keys.freezeScreen) })
+        XCTAssertTrue(try captureAllDisplays { _, history in
+            try Data().write(to: history.appendingPathComponent("History.store"))
+        })
     }
 }
