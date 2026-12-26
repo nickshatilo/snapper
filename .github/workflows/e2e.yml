@@ -65,8 +65,11 @@ jobs:
           # The two builds don't depend on each other.
           swift build --package-path e2e -c release --arch arm64 --arch x86_64 > "$RUNNER_TEMP/pilot.log" 2>&1 &
           PILOT=$!
-          brew install --quiet xcodegen
-          xcodegen generate --quiet
+          # Homebrew compiles XcodeGen from source on Intel, which takes 6 minutes.
+          curl -fsSL "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip" -o "$RUNNER_TEMP/xcodegen.zip"
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          ditto -x -k "$RUNNER_TEMP/xcodegen.zip" "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/xcodegen/bin/xcodegen" generate --quiet
           FLAGS=(CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=$IDENTITY" CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO)
           # Without a team, the hardened runtime refuses to load Sparkle.
           [ "$IDENTITY" != "-" ] || FLAGS+=(DEVELOPMENT_TEAM= ENABLE_HARDENED_RUNTIME=NO)
