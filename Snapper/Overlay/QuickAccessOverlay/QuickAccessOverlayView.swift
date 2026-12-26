@@ -48,7 +48,7 @@ struct UnsavedNoticeRow: View {
                 button(manager.isSavingAll ? "Saving…" : "Save All", hint: "Saves every unsaved capture to your save folder") {
                     Task { await manager.saveAllUnsaved() }
                 }
-                button("Discard Oldest", hint: "Removes the oldest unsaved capture. This can’t be undone.") {
+                button("Discard Oldest", hint: "Deletes the oldest unsaved capture, also from History. This can’t be undone.") {
                     manager.discardOldestUnsaved()
                 }
             }

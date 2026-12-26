@@ -42,7 +42,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBarController = MenuBarController(appState: appState)
         hotkeyManager = HotkeyManager(appState: appState)
         hotkeyManager?.onBindingsReloaded = { [weak self] in self?.enforceReachability() }
-        captureCoordinator = CaptureCoordinator(appState: appState)
+        let historyManager = HistoryManager()
+        self.historyManager = historyManager
+        captureCoordinator = CaptureCoordinator(appState: appState, keepsHistoryCopies: historyManager.keepsCopies)
 
         // Keep the app reachable even when hotkey permissions are missing.
         if appState.menuBarVisible {
@@ -59,10 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pinnedScreenshotManager = PinnedScreenshotManager(appState: appState)
 
         // History
-        historyManager = HistoryManager()
-        if let historyManager {
-            historyBrowserWindow = HistoryBrowserWindow(historyManager: historyManager)
-        }
+        historyBrowserWindow = HistoryBrowserWindow(historyManager: historyManager)
 
         // Advanced capture modes
         ocrCaptureController = OCRCaptureController()
@@ -98,7 +97,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        AnnotationEditorWindow.closeAllForTermination() ? .terminateNow : .terminateCancel
+        guard AnnotationEditorWindow.closeAllForTermination() else { return .terminateCancel }
+        // A capture taken just before quitting may still be being saved.
+        let isWaiting = waitForSaves { [self] in
+            // After the history changes those saves have queued, and from the
+            // run loop, so the question doesn't block the main queue.
+            DispatchQueue.main.async {
+                RunLoop.main.perform(inModes: [.common]) {
+                    sender.reply(toApplicationShouldTerminate: self.confirmQuit())
+                }
+            }
+        }
+        if isWaiting { return .terminateLater }
+        return confirmQuit() ? .terminateNow : .terminateCancel
+    }
+
+    /// Runs `completion` once nothing is being written any more. Returns
+    /// false, without running it, when nothing is.
+    @MainActor
+    private func waitForSaves(then completion: @escaping () -> Void) -> Bool {
+        let checkAgain = { [self] in
+            if !waitForSaves(then: completion) { completion() }
+        }
+        return captureCoordinator?.waitForSaves(then: checkAgain) == true
+            || quickAccessManager?.waitForSaveAll(then: checkAgain) == true
+    }
+
+    /// Asks before losing captures that couldn't be written anywhere, e.g. on
+    /// a full disk. Usually there are none, and nothing is asked.
+    private func confirmQuit() -> Bool {
+        guard let count = quickAccessManager?.onlyCopyCount, count > 0 else { return true }
+
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = count == 1 ? "1 capture isn’t saved" : "\(count) captures aren’t saved"
+        alert.informativeText = "Snapper has no copy on disk, so quitting now loses \(count == 1 ? "it" : "them")."
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\r"
+        alert.addButton(withTitle: "Quit Anyway").hasDestructiveAction = true
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -226,19 +263,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                   let historyManager = self?.historyManager else { return }
 
             // Enqueue the insert before Quick Access can save or delete this
-            // record. The capture worker has already written its thumbnail.
-            historyManager.saveCapture(
-                result: info.result,
-                savedURL: info.savedURL,
-                thumbnailURL: info.thumbnailURL,
-                recordID: info.recordID,
-                fileSize: info.fileSize
-            )
+            // record, and before its files are written.
+            historyManager.saveCapture(result: info.result, recordID: info.recordID)
+        }
+        observerTokens.append(captureCompletedToken)
+
+        let captureSavedToken = NotificationCenter.default.addObserver(
+            forName: .captureSaved,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let info = notification.object as? CaptureSavedInfo,
+                  let self, let historyManager = self.historyManager else { return }
+            // Quick Access may only rely on what history has stored.
+            MainActor.assumeIsolated { self.quickAccessManager?.finishSave(historyManager.captureSaved(info)) }
             DispatchQueue.global(qos: .utility).async {
                 historyManager.indexText(in: info.result.image, for: info.recordID)
             }
         }
-        observerTokens.append(captureCompletedToken)
+        observerTokens.append(captureSavedToken)
 
         let deleteHistoryRecordToken = NotificationCenter.default.addObserver(
             forName: .deleteHistoryRecord,

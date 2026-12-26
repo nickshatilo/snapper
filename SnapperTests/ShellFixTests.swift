@@ -273,11 +273,10 @@ final class ShellFixTests: XCTestCase {
             thumbnail: try! makeImage(width: 1, height: 1),
             mode: .area,
             timestamp: Date(),
-            savedURL: savedURL,
             width: 2,
             height: 2,
-            fileSize: 0,
-            scale: 1
+            scale: 1,
+            file: SavedFile(savedURL)
         )
     }
 

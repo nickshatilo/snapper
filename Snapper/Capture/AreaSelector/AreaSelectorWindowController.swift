@@ -3,6 +3,8 @@ import AppKit
 struct AreaSelectionResult {
     let rect: CGRect
     let frozenImage: CGImage?
+    /// The windows `frozenImage` shows, front to back.
+    let frozenWindows: [ScreenWindow]
     /// Focus to hand back once the capture is done (the selector activated Snapper).
     let focusRestorer: FocusRestorer?
 }
@@ -117,6 +119,7 @@ final class AreaSelectorWindowController {
     /// Screen contents captured before the overlays appear: drawn as the frozen
     /// backdrop when freezing, and the magnifier's pixel source either way.
     private var frozenSnapshot: FrozenScreenSnapshot?
+    private var frozenWindows: [ScreenWindow] = []
     private var freezeScreen = false
     private var retinaScale = true
     private var focusRestorer: FocusRestorer?
@@ -145,6 +148,7 @@ final class AreaSelectorWindowController {
         // frame would show.
         Task { @MainActor [weak self] in
             guard let captureService = self?.captureService else { return }
+            self?.frozenWindows = ScreenWindow.onScreen()
             // Without a snapshot (e.g. no Screen Recording permission) the
             // selector still works, just unfrozen and without a magnifier.
             let snapshots = try? await captureService.captureDisplaySnapshots()
@@ -290,6 +294,7 @@ final class AreaSelectorWindowController {
                 finish(with: AreaSelectionResult(
                     rect: selectedRect,
                     frozenImage: frozenImage,
+                    frozenWindows: frozenWindows,
                     focusRestorer: focusRestorer
                 ))
             }
