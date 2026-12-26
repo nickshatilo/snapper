@@ -14,6 +14,10 @@ let journeys: [Journey] = [
     .areaCursor,
     .areaCursorLive,
     .codeCopy,
+    .setupTryItNow,
+    .pinsClickThrough,
+    .editorTools,
+    .editorOpen,
 ]
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -23,6 +27,12 @@ case "page" where arguments.count >= 2:
     Page.run(
         frame: CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3]),
         text: Array(arguments.dropFirst(2))
+    )
+case "below" where arguments.count == 3:
+    let numbers = arguments[1].split(separator: ",").compactMap { Double($0) }
+    BelowPage.run(
+        frame: CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3]),
+        file: URL(fileURLWithPath: arguments[2])
     )
 case "list":
     for journey in journeys { print("\(journey.name)\t\(journey.title)") }

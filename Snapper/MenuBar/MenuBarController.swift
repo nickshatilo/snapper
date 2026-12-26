@@ -3,6 +3,7 @@ import AppKit
 final class MenuBarController {
     private var statusItem: NSStatusItem?
     private let appState: AppState
+    private let dropTarget = ImageDropTarget()
 
     init(appState: AppState) {
         self.appState = appState
@@ -33,6 +34,9 @@ final class MenuBarController {
         }
 
         statusItem?.menu = buildMenu()
+        // The button can't be subclassed, but its window passes drops on.
+        button.window?.registerForDraggedTypes([.fileURL])
+        button.window?.delegate = dropTarget
     }
 
     func show() {
@@ -51,5 +55,18 @@ final class MenuBarController {
     private func buildMenu() -> NSMenu {
         let menu = MenuBarMenu(appState: appState)
         return menu
+    }
+}
+
+/// Opens images dropped on the menu bar icon.
+private final class ImageDropTarget: NSObject, NSWindowDelegate, NSDraggingDestination {
+    func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
+
+    func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let files = sender.draggingPasteboard.readObjects(
+            forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL] ?? []
+        AnnotationEditorWindow.openFiles(files)
+        return !files.isEmpty
     }
 }

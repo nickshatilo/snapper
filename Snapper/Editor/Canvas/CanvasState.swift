@@ -22,6 +22,7 @@ final class CanvasState {
     @ObservationIgnored var changeZoom: ((EditorCommand) -> Void)?
     var controlsHidden = false
     var showCommands = false
+    var openGroup: ToolGroup?
     var isInteracting = false
     var resizingFontSize: CGFloat?
     var presentation = PresentationFrame()
@@ -36,12 +37,16 @@ final class CanvasState {
     /// Exports carry it so an annotated capture keeps the point size of the
     /// original instead of pasting or opening at twice the size.
     let sourceScale: CGFloat
+    /// The file this image was opened from. Saving asks before replacing it.
+    let sourceURL: URL?
+    private let sourceFile: CaptureFileVersion?
     /// Content at the last save or copy, initially the unedited capture.
     private(set) var savedRevision = 0
     private var exportedPreview: (revision: Int, rect: CGRect)?
     /// File this document was last saved to, which the next Save overwrites;
     /// nil until the first save.
-    var lastSavedURL: URL?
+    private(set) var lastSavedURL: URL?
+    private var savedFile: CaptureFileVersion?
 
     var imageWidth: Int { baseImage.width }
     var imageHeight: Int { baseImage.height }
@@ -55,10 +60,34 @@ final class CanvasState {
         return true
     }
 
-    init(image: CGImage, scale: CGFloat = 1) {
+    init(image: CGImage, scale: CGFloat = 1, source: URL? = nil) {
+        self.sourceURL = source
+        self.sourceFile = source.flatMap(Self.version)
         self.baseImage = image
         self.isOCRProcessing = false
         self.sourceScale = scale.isFinite ? max(scale, 1) : 1
+    }
+
+    func markSaved(to url: URL) {
+        lastSavedURL = url
+        savedFile = Self.version(of: url)
+        markSaved()
+    }
+
+    /// Whether the last saved file is still the one this document wrote.
+    var ownsSavedFile: Bool {
+        guard let lastSavedURL, let savedFile else { return false }
+        return Self.version(of: lastSavedURL) == savedFile
+    }
+
+    /// Whether this is the opened file, also after a move.
+    func isOriginal(_ url: URL) -> Bool {
+        guard let sourceURL, let file = Self.version(of: url) else { return false }
+        return file == sourceFile || file == Self.version(of: sourceURL)
+    }
+
+    private static func version(of url: URL) -> CaptureFileVersion? {
+        CaptureFileVersion(url.resolvingSymlinksInPath())
     }
 
     /// Records the current document as exported, clearing `hasUnsavedChanges`

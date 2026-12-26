@@ -91,6 +91,20 @@ final class PinnedScreenshotManagerTests: XCTestCase {
         XCTAssertTrue(isSaved(id))
     }
 
+    func testQuittingRetriesAPinThatCouldNotBeWritten() throws {
+        // A file where the folder belongs makes every write fail.
+        try Data().write(to: pinsDirectory)
+        let id = try pin()
+        manager.flushPendingPersist()
+        XCTAssertFalse(isSaved(id))
+        manager.flushPendingPersist()
+        XCTAssertFalse(isSaved(id))
+
+        try FileManager.default.removeItem(at: pinsDirectory)
+        manager.flushPendingPersist()
+        XCTAssertTrue(isSaved(id))
+    }
+
     func testClosingPinBeforeItsSaveLeavesOnlyOtherPins() throws {
         let other = try pin()
         manager.flushPendingPersist()

@@ -6,6 +6,9 @@ struct AnnotationEditorView: View {
     let styleDefaults: UserDefaults
     @State private var showsFrame = false
     @State private var showsRedaction = false
+    @State private var isDropTarget = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private static let footerHeight: CGFloat = 64
 
     var body: some View {
         VStack(spacing: 0) {
@@ -32,13 +35,40 @@ struct AnnotationEditorView: View {
             if !canvasState.controlsHidden { footer }
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .overlayPreferenceValue(ToolGroupAnchors.self) { groupMenu($0) }
+        .onChange(of: toolManager.currentTool) { _, tool in
+            canvasState.openGroup = nil
+            ToolGroup.remember(tool, in: styleDefaults)
+        }
+        .onChange(of: canvasState.controlsHidden) { canvasState.openGroup = nil }
+        .onChange(of: canvasState.showCommands) { canvasState.openGroup = nil }
         .overlay {
             if canvasState.showCommands {
                 Color.black.opacity(0.13).onTapGesture { closeCommands() }
                 EditorCommands(commands: EditorCommand.available(in: canvasState), perform: perform, dismiss: closeCommands)
             }
         }
+        .overlay {
+            if isDropTarget {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Color("AccentColor"), lineWidth: 3)
+                    .overlay {
+                        Label("Open in a new editor", systemImage: "photo.badge.plus")
+                            .font(.callout.weight(.medium))
+                            .padding(.horizontal, 14).padding(.vertical, 9)
+                            .background(.regularMaterial, in: Capsule())
+                    }
+                    .padding(6)
+                    .allowsHitTesting(false)
+            }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            AnnotationEditorWindow.openFiles(urls)
+            return urls.contains(where: \.isFileURL)
+        } isTargeted: { isDropTarget = $0 }
         .ignoresSafeArea(.container, edges: .top)
+        // The window takes its smallest size from here, plus its title bar.
+        .frame(minWidth: 600, minHeight: 368)
         .onChange(of: EditorStyle(toolManager)) { _, style in style.save(to: styleDefaults) }
         .onKeyPress { key in
             guard !canvasState.showCommands, !(NSApp.keyWindow?.firstResponder is NSTextView) else { return .ignored }
@@ -52,8 +82,9 @@ struct AnnotationEditorView: View {
 
     private var header: some View {
         HStack(spacing: 5) {
-            Text(canvasState.lastSavedURL?.lastPathComponent ?? "Screenshot")
+            Text((canvasState.lastSavedURL ?? canvasState.sourceURL)?.lastPathComponent ?? "Screenshot")
                 .font(.headline).lineLimit(1).truncationMode(.middle)
+                .layoutPriority(-1)
             Spacer(minLength: 4)
             headerButton(.undo).disabled(!canvasState.undoManager.canUndo)
             headerButton(.redo).disabled(!canvasState.undoManager.canRedo)
@@ -123,7 +154,7 @@ struct AnnotationEditorView: View {
                     Button("Done") { select(.textSelect) }
                 }
             } else {
-                ToolbarView(canvasState: canvasState, toolManager: toolManager, select: select)
+                ToolbarView(canvasState: canvasState, toolManager: toolManager, select: select, showGroup: showGroup)
             }
         }
         .frame(maxWidth: .infinity)
@@ -153,10 +184,45 @@ struct AnnotationEditorView: View {
             .help("Change zoom. Hold Space to pan.")
         }
         .padding(.horizontal, 16)
-        .frame(height: 64)
+        .frame(height: Self.footerHeight)
+        .background {
+            if canvasState.openGroup != nil { ClickCatcher { showGroup(nil, animated: true) } }
+        }
+    }
+
+    private func groupMenu(_ anchors: [ToolGroup: Anchor<CGRect>]) -> some View {
+        GeometryReader { proxy in
+            if let group = canvasState.openGroup, let anchor = anchors[group] {
+                let button = proxy[anchor]
+                // The toolbar stays usable. A click anywhere else only closes the menu.
+                ClickCatcher { showGroup(nil, animated: true) }
+                    .padding(.bottom, Self.footerHeight)
+                    .transition(.identity)
+                    .accessibilityHidden(true)
+                ToolGroupMenu(
+                    group: group, lastUsed: toolManager.tool(for: group), current: toolManager.currentTool,
+                    select: select, dismiss: { showGroup(nil, animated: false) }
+                )
+                .id(group)
+                .frame(width: 0, height: 0, alignment: .bottom)
+                .position(x: button.midX, y: button.minY - 14)
+                .transition(.scale(scale: 0.97, anchor: UnitPoint(
+                    x: button.midX / proxy.size.width, y: button.minY / proxy.size.height
+                )).combined(with: .opacity))
+            }
+        }
+    }
+
+    private func showGroup(_ group: ToolGroup?, animated: Bool) {
+        guard canvasState.openGroup != group else { return }
+        withAnimation(animated && !reduceMotion ? (group == nil ? ToolGroup.closing : ToolGroup.opening) : nil) {
+            canvasState.openGroup = group
+        }
+        if group == nil { canvasState.focusCanvas?() }
     }
 
     private func select(_ tool: ToolType) {
+        showGroup(nil, animated: NSApp.isHandlingClick)
         canvasState.commitPendingEdits()
         if toolManager.currentTool == .crop, tool != .crop {
             canvasState.annotations.removeAll { $0 is CropAnnotation }
@@ -177,6 +243,7 @@ struct AnnotationEditorView: View {
     }
 
     private func perform(_ command: EditorCommand) {
+        showGroup(nil, animated: NSApp.isHandlingClick)
         if canvasState.showCommands { closeCommands() }
         canvasState.commitPendingEdits()
         switch command {
@@ -204,6 +271,7 @@ struct AnnotationEditorView: View {
         case .copy: EditorExporter.copyToClipboard(canvasState, screen: NSApp.keyWindow?.screen)
         case .save: EditorExporter.save(canvasState, options: AnnotationEditorWindow.saveOptionsProvider?() ?? CaptureOptions())
         case .saveAs: EditorExporter.saveAs(canvasState, jpegQuality: AnnotationEditorWindow.saveOptionsProvider?().jpegQuality ?? 0.9)
+        case .openImage: AnnotationEditorWindow.chooseImages()
         }
     }
 }

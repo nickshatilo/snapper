@@ -4,24 +4,26 @@ import XCTest
 
 @MainActor
 final class PinnedScreenshotPanelTests: XCTestCase {
-    func testLockedPanelKeepsUnlockMenuReachableWhileFreezingGeometry() throws {
+    func testLockedPinLetsClicksThroughUntilItIsGrabbed() throws {
         let panel = PinnedScreenshotPanel(
             image: try makeImage(),
             frame: NSRect(x: 0, y: 0, width: 100, height: 100)
         )
 
         panel.isLocked = true
-
-        XCTAssertFalse(panel.ignoresMouseEvents, "locked pins must still receive the Unlock click")
+        XCTAssertTrue(panel.ignoresMouseEvents)
         XCTAssertFalse(panel.isMovable)
-        XCTAssertFalse(panel.isMovableByWindowBackground)
+        XCTAssertFalse(panel.styleMask.contains(.resizable))
+
+        panel.isGrabbed = true
+        XCTAssertFalse(panel.ignoresMouseEvents)
+        XCTAssertTrue(panel.isMovableByWindowBackground)
         XCTAssertFalse(panel.styleMask.contains(.resizable))
 
         panel.isLocked = false
-
+        XCTAssertFalse(panel.isGrabbed)
         XCTAssertFalse(panel.ignoresMouseEvents)
         XCTAssertTrue(panel.isMovable)
-        XCTAssertTrue(panel.isMovableByWindowBackground)
         XCTAssertTrue(panel.styleMask.contains(.resizable))
     }
 

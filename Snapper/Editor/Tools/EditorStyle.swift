@@ -32,6 +32,7 @@ struct EditorStyle: Codable, Equatable {
     }
 
     static func restore(into tools: ToolManager, from defaults: UserDefaults = .standard) {
+        ToolGroup.restore(into: tools, from: defaults)
         guard let data = defaults.data(forKey: key),
               let style = try? JSONDecoder().decode(Self.self, from: data) else { return }
         tools.strokeColor = NSColor(srgbRed: style.red, green: style.green, blue: style.blue, alpha: style.alpha)
@@ -41,6 +42,21 @@ struct EditorStyle: Codable, Equatable {
         tools.fontSize = min(TextAnnotation.sizeRange.upperBound, max(TextAnnotation.sizeRange.lowerBound, style.fontSize))
         tools.arrowStyle = style.arrowStyle
         tools.counterStyle = style.counterStyle
+    }
+}
+
+/// Each group is stored on its own, so editors that are open together don't
+/// undo each other's choices.
+extension ToolGroup {
+    private var key: String { "editor.lastTool.\(rawValue)" }
+
+    static func remember(_ tool: ToolType, in defaults: UserDefaults = .standard) {
+        guard let group = containing(tool) else { return }
+        defaults.set(tool.rawValue, forKey: group.key)
+    }
+
+    static func restore(into tools: ToolManager, from defaults: UserDefaults = .standard) {
+        tools.restoreGroupTools(allCases.compactMap { defaults.string(forKey: $0.key).flatMap(ToolType.init) })
     }
 }
 

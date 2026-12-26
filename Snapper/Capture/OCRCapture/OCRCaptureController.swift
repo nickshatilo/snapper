@@ -138,8 +138,9 @@ final class OCRCaptureController {
                             PasteboardHelper.showStatus("Couldn’t copy text", systemImage: "exclamationmark.triangle", on: screen)
                         }
                     }
-                    let text = recognized?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    NotificationCenter.default.post(name: .ocrCaptureDidFinish, object: CaptureRequest.Outcome.text(text))
+                    NotificationCenter.default.post(
+                        name: .ocrCaptureDidFinish, object: CaptureRequest.Outcome.text(content?.text ?? "")
+                    )
                 }
             }
         }
