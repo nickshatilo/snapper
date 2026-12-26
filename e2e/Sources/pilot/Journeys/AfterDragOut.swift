@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 /// Catches: a thumbnail that drags out nothing, a small preview or the wrong
 /// picture, one that a drag removes, and a drag that moves the saved file away.
@@ -26,9 +27,16 @@ extension Journey {
         _ = try stage.newestThumbnail()
         let saved = stage.savedFiles
 
+        let problems = Problems(stage)
         func check(_ files: [URL], from place: String) throws {
             for file in files {
                 guard let pixels = Pixels(file: file) else { throw Failure("\(place) got “\(file.lastPathComponent)”, which isn't a picture") }
+                // Many apps go by the name, and refuse a file that isn't what it says.
+                let kind = CGImageSourceCreateWithURL(file as CFURL, nil).flatMap(CGImageSourceGetType) as String?
+                let named = UTType(filenameExtension: file.pathExtension)?.identifier
+                problems.attempt {
+                    try expect(kind == named, "\(place) got “\(file.lastPathComponent)”, but what is in it is \(kind ?? "unknown")")
+                }
                 try stage.expectPage(
                     pixels, at: CGPoint(x: area.minX - page.minX, y: area.minY - page.minY), size: area.size,
                     what: "\(place)'s \(file.lastPathComponent)"
@@ -48,7 +56,6 @@ extension Journey {
 
         // Both places are checked even if the first fails: they take a
         // dragged picture in different ways, so one says little of the other.
-        let problems = Problems(stage)
         problems.attempt {
             let target = try DropTarget(folder: stage.folder.appendingPathComponent("app"))
             defer { target.close() }

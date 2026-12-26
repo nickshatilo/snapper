@@ -3,7 +3,11 @@ import AppKit
 /// Catches: a pin that shows the wrong pixels, won't move, forgets its place or
 /// picture when Snapper quits, or comes back after it was closed.
 extension Journey {
-    static let pins = Journey(name: "pins", title: "Pin a capture, move it, and restart Snapper") { stage in
+    static let pins = Journey(
+        name: "pins", title: "Pin a capture, move it, and restart Snapper",
+        // Or its second start asks whether to check for updates, on top of the page.
+        settings: ["SUEnableAutomaticChecks": false]
+    ) { stage in
         let snapper = stage.snapper
         let page = CGRect(x: 60, y: 80, width: 640, height: 560)
         // On the page's grid, so its squares stay sharp at the pin's half size.
@@ -64,7 +68,13 @@ extension Journey {
         }
 
         Input.rightClick(CGPoint(x: returned.midX.rounded(), y: returned.midY.rounded()))
-        try snapper.wait(for: "Close", role: kAXMenuItemRole).click()
+        // The menu bar has a hidden Close too, so take the one on screen.
+        var close: Element?
+        try waitFor("“Close” in the pin's menu") {
+            close = snapper.find { $0.role == kAXMenuItemRole && $0.title == "Close" && $0.frame.width > 0 }
+            return close != nil
+        }
+        close?.click()
         try waitFor("the pin to close") { pin() == nil }
         try expect(snapper.quit(), "Snapper didn't quit")
         try snapper.start()
