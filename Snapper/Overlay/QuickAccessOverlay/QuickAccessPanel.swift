@@ -1,6 +1,8 @@
 import AppKit
 
 final class QuickAccessPanel: NSPanel {
+    var onKeyChange: ((Bool) -> Void)?
+
     override init(
         contentRect: NSRect,
         styleMask style: NSWindow.StyleMask,
@@ -21,4 +23,21 @@ final class QuickAccessPanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    override func becomeKey() {
+        super.becomeKey()
+        onKeyChange?(true)
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        onKeyChange?(false)
+    }
+
+    /// Escape hands the keyboard back to the app in front, which only happens
+    /// when the panel goes away.
+    override func cancelOperation(_ sender: Any?) {
+        orderOut(nil)
+        orderFront(nil)
+    }
 }

@@ -56,7 +56,7 @@ extension Journey {
         func bytes(_ file: URL) throws -> Int { try Data(contentsOf: file).count }
 
         try snapper.start()
-        try stage.openPage(page)
+        try stage.openPage(page, shadow: true)
         try captureArea()
         let fine = try stage.nextSavedFile(after: [])
         try expectArea(fine)

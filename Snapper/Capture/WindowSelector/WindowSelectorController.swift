@@ -110,7 +110,7 @@ final class WindowSelectorController {
 
         // Without activation, Escape and mouse-moved events go to the previously
         // frontmost app and the local monitor never sees them.
-        NSApp.activate(ignoringOtherApps: true)
+        focusRestorer?.takeFocus()
         updateHighlight(at: NSEvent.mouseLocation)
     }
 

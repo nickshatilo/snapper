@@ -17,8 +17,8 @@ enum Page {
             styleMask: .borderless, backing: .buffered, defer: false
         )
         window.title = "Snapper test page"
+        window.hasShadow = ProcessInfo.processInfo.environment["PAGE_SHADOW"] != nil
         window.colorSpace = .sRGB
-        window.hasShadow = true
         window.contentView = text.isEmpty ? PatternView() : text == [listArgument] ? RowList.view() : TextView(text)
         // Text that covers the whole screen, like a slide show.
         if !text.isEmpty, window.frame == NSScreen.screens[0].frame { app.presentationOptions = [.hideDock, .hideMenuBar] }

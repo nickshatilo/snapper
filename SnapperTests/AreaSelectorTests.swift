@@ -107,6 +107,47 @@ final class AreaSelectorTests: XCTestCase {
         withExtendedLifetime(early) {}
     }
 
+    @MainActor
+    func testFocusThatArrivesAfterACancelIsHandedBack() {
+        var isActive = false, handedBack = 0
+        func restorer() -> FocusRestorer {
+            FocusRestorer(previousApplication: .current, system: .init(
+                isActive: { isActive }, activate: {}, handBack: { _ in handedBack += 1; isActive = false }
+            ))
+        }
+        func activate() {
+            isActive = true
+            NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        }
+
+        let cancelledEarly = restorer()
+        cancelledEarly.takeFocus()
+        cancelledEarly.restore()
+        XCTAssertEqual(handedBack, 0)
+        activate()
+        XCTAssertEqual(handedBack, 1)
+        activate()
+        XCTAssertEqual(handedBack, 1, "The user may open Snapper later")
+
+        isActive = false
+        let used = restorer()
+        used.takeFocus()
+        activate()
+        XCTAssertEqual(handedBack, 1, "The selector is open and needs the focus")
+        used.restore()
+        XCTAssertEqual(handedBack, 2)
+
+        // A new selector must not lose its focus to the one before.
+        let before = restorer(), after = restorer()
+        before.takeFocus()
+        before.restore()
+        after.takeFocus()
+        activate()
+        XCTAssertEqual(handedBack, 2)
+        after.restore()
+        XCTAssertEqual(handedBack, 3)
+    }
+
     func testFullScreenCaptureUsesTheDisplayTheMouseIsOn() {
         // CG coordinates: a second display to the left of and above the main one.
         let frames = [CGRect(x: 0, y: 0, width: 1000, height: 800), CGRect(x: -1600, y: -100, width: 1600, height: 900)]
