@@ -2,7 +2,8 @@ import AppKit
 import UniformTypeIdentifiers
 
 /// Catches: a thumbnail that drags out nothing, a small preview or the wrong
-/// picture, one that a drag removes, and a drag that moves the saved file away.
+/// picture, one that a drag removes, a drag that moves the saved file away, and
+/// a file whose name, format or contents don't agree.
 extension Journey {
     static let dragOutSaved = Journey(name: "drag-out-saved", title: "Drag a saved capture into an app and a Finder window") { stage in
         // The two journeys capture different places, so neither can pass with
@@ -12,7 +13,8 @@ extension Journey {
 
     static let dragOutUnsaved = Journey(
         name: "drag-out-unsaved", title: "Drag a capture that has no file into an app and a Finder window",
-        settings: ["saveToFile": false]
+        // Not the format of History's copy, nor of the clipboard's first picture.
+        settings: ["saveToFile": false, "imageFormat": "tiff"]
     ) { stage in
         try dragOut(stage, area: CGRect(x: 142, y: 163, width: 412, height: 316), isSaved: false)
     }
@@ -44,6 +46,15 @@ extension Journey {
             }
         }
 
+        func checkName(_ name: String, from place: String) throws {
+            if isSaved {
+                try expect(name == saved.first?.lastPathComponent, "\(place) got “\(name)”, not \(saved.map(\.lastPathComponent))")
+            } else {
+                let shape = #"^Snapper \d{4}-\d\d-\d\d at \d\d\.\d\d\.\d\d\.tiff$"#
+                try expect(name.range(of: shape, options: .regularExpression) != nil, "\(place) got “\(name)”, not the name a save would give it")
+            }
+        }
+
         func dragThumbnail(to point: CGPoint) throws {
             try expect(stage.snapper.thumbnails != nil, "The thumbnail is gone after it was dragged once")
             let thumbnail = try stage.newestThumbnail()
@@ -65,6 +76,25 @@ extension Journey {
             stage.note("The app was offered \(target.offered)")
             try expect(!files.isEmpty, "The app got no file or picture from the drag, only \(target.offered)")
             try check(files, from: "The app")
+            try checkName(files[0].lastPathComponent, from: "The app")
+        }
+        problems.attempt {
+            let target = try DropTarget(folder: stage.folder.appendingPathComponent("pictures"), takesFiles: false)
+            defer { target.close() }
+            try dragThumbnail(to: target.middle)
+            let files = try target.wait()
+            try expect(files.count == 2, "The app that takes only pictures got \(files.map(\.lastPathComponent)), not a PNG and a TIFF")
+            try check(files, from: "The app that takes only pictures")
+        }
+        problems.attempt {
+            let upload = try UploadPage(folder: stage.folder.appendingPathComponent("upload"))
+            defer { upload.close() }
+            try dragThumbnail(to: upload.middle)
+            let got = try upload.wait()
+            stage.note("The upload field in Safari got \(got)")
+            try checkName(got[0], from: "The upload field")
+            let scale = CGFloat(stage.scale)
+            try expect(got[2] == "\(Int(area.width * scale))" && got[3] == "\(Int(area.height * scale))", "The upload field got a picture of \(got[2]) × \(got[3]) px")
         }
         problems.attempt {
             // Its own name, so a window left from the other journey isn't used.
@@ -79,13 +109,14 @@ extension Journey {
                 throw Failure(names.isEmpty ? "Dropping the thumbnail in a Finder window made no file"
                     : "Dropping the thumbnail in a Finder window made \(names), not a picture")
             }
-            // Only after a saved capture has landed. Without a file, reading this
-            // asks Snapper for the picture while Finder is still asking.
-            if isSaved {
-                let offered = NSPasteboard(name: .drag).readObjects(forClasses: [NSURL.self]) as? [URL] ?? []
-                stage.note("Finder was offered \(offered.map(\.path))")
-            }
+            let offered = NSPasteboard(name: .drag).readObjects(forClasses: [NSURL.self]) as? [URL] ?? []
+            stage.note("Finder was offered \(offered.map(\.path))")
             try check(window.files, from: "Finder")
+            try expect(window.files.count == 1, "Finder got \(window.files.map(\.lastPathComponent))")
+            try checkName(window.files[0].lastPathComponent, from: "Finder")
+            // Terminal gets the path, which has to lead somewhere.
+            try expect(offered.count == 1 && Pixels(file: offered[0]) != nil, "The path on offer leads to no picture")
+            if isSaved { try expect(offered.first?.path == saved.first?.path, "The path on offer isn't the saved file's") }
         }
         problems.attempt {
             let now = stage.savedFiles
@@ -132,19 +163,19 @@ private final class FinderWindow {
     }
 }
 
-/// An app that accepts files and pictures, as a chat or mail window does. It
-/// runs in its own process and keeps what it was given.
+/// An app that accepts files and pictures, as a chat or mail window does, or
+/// only pictures. It runs in its own process and keeps what it was given.
 final class DropTarget {
     private static let frame = CGRect(x: 80, y: 120, width: 420, height: 300)
     private let folder: URL
     private let process = Process()
     let middle = CGPoint(x: frame.midX, y: frame.midY)
 
-    init(folder: URL) throws {
+    init(folder: URL, takesFiles: Bool = true) throws {
         self.folder = folder
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         process.executableURL = Bundle.main.executableURL
-        process.arguments = ["drop", folder.path]
+        process.arguments = [takesFiles ? "drop" : "drop-pictures", folder.path]
         try process.run()
         let pid = process.processIdentifier
         do {
@@ -174,14 +205,14 @@ final class DropTarget {
 
     func close() { process.terminate() }
 
-    static func run(folder: URL) -> Never {
+    static func run(folder: URL, takesFiles: Bool) -> Never {
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
         let window = NSWindow(
             contentRect: CGRect(x: frame.minX, y: NSScreen.screens[0].frame.height - frame.maxY, width: frame.width, height: frame.height),
             styleMask: .borderless, backing: .buffered, defer: false
         )
-        window.contentView = DropView(folder)
+        window.contentView = DropView(folder, takesFiles: takesFiles)
         window.makeKeyAndOrderFront(nil)
         app.activate(ignoringOtherApps: true)
         app.run()
@@ -190,10 +221,12 @@ final class DropTarget {
 
     private final class DropView: NSView {
         private let folder: URL
-        init(_ folder: URL) {
+        private let takesFiles: Bool
+        init(_ folder: URL, takesFiles: Bool) {
             self.folder = folder
+            self.takesFiles = takesFiles
             super.init(frame: .zero)
-            registerForDraggedTypes([.fileURL, .png, .tiff])
+            registerForDraggedTypes(takesFiles ? [.fileURL, .png, .tiff] : [.png, .tiff])
         }
         required init?(coder: NSCoder) { fatalError() }
 
@@ -206,7 +239,7 @@ final class DropTarget {
 
         override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
             let pasteboard = sender.draggingPasteboard
-            let files = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+            let files = !takesFiles ? [] : pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
             for file in files {
                 try? FileManager.default.copyItem(at: file, to: folder.appendingPathComponent(file.lastPathComponent))
             }

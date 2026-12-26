@@ -1,35 +1,49 @@
 import SwiftUI
 
-/// Says when a drag out of it begins and ends, which `onDrag` doesn't.
+/// Takes over drags that SwiftUI's `onDrag` recognises. It would let Finder
+/// move a saved file away, names pictures after a format they aren't in, and
+/// doesn't say when a drag ends.
 final class QuickAccessHostingView: NSHostingView<QuickAccessOverlayView> {
-    var onDragChange: ((Bool) -> Void)?
+    /// What to drag instead of SwiftUI's own item.
+    var dragItem: (() -> NSPasteboardItem?)?
+    var onDragStart: (() -> Void)?
+    var onDragEnd: ((NSDragOperation) -> Void)?
     private var dragSource: DragSource?
 
     override func beginDraggingSession(
         with items: [NSDraggingItem], event: NSEvent, source: any NSDraggingSource
     ) -> NSDraggingSession {
-        let dragSource = DragSource(source) { [weak self] in
+        let dragSource = DragSource(source) { [weak self] operation in
             self?.dragSource = nil
-            self?.onDragChange?(false)
+            self?.onDragEnd?(operation)
         }
         self.dragSource = dragSource
-        onDragChange?(true)
+        var items = items
+        if let original = items.first, let dragItem = dragItem?() {
+            let item = NSDraggingItem(pasteboardWriter: dragItem)
+            item.draggingFrame = original.draggingFrame
+            item.imageComponentsProvider = original.imageComponentsProvider
+            items = [item]
+        }
+        onDragStart?()
         return super.beginDraggingSession(with: items, event: event, source: dragSource)
     }
 
-    /// Passes everything on to SwiftUI's own source.
     private final class DragSource: NSObject, NSDraggingSource {
+        /// Has to hear about the drag too, or it stops recognising them.
         private weak var original: (any NSDraggingSource)?
-        private let onEnd: () -> Void
+        private let onEnd: (NSDragOperation) -> Void
 
-        init(_ original: any NSDraggingSource, onEnd: @escaping () -> Void) {
+        init(_ original: any NSDraggingSource, onEnd: @escaping (NSDragOperation) -> Void) {
             self.original = original
             self.onEnd = onEnd
         }
 
-        func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-            original?.draggingSession(session, sourceOperationMaskFor: context) ?? .copy
-        }
+        /// Never move, link or delete: the capture stays where it is.
+        func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+
+        /// Command would ask for a move, and then nothing would be allowed.
+        func ignoreModifierKeys(for session: NSDraggingSession) -> Bool { true }
 
         func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
             original?.draggingSession?(session, willBeginAt: screenPoint)
@@ -41,7 +55,7 @@ final class QuickAccessHostingView: NSHostingView<QuickAccessOverlayView> {
 
         func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
             original?.draggingSession?(session, endedAt: screenPoint, operation: operation)
-            onEnd()
+            onEnd(operation)
         }
     }
 }
