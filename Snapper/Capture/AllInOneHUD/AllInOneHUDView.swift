@@ -33,7 +33,9 @@ final class CapturePalette {
     }
 
     func capture() {
-        onDismiss()
+        // Last, because the keyboard goes back to the app in front with it. The
+        // area selector has to hold Return by then.
+        defer { onDismiss() }
         if timerSeconds > 0 {
             NotificationCenter.default.post(
                 name: .startCapture,

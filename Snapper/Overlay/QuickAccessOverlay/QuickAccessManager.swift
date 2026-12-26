@@ -114,7 +114,7 @@ final class QuickAccessManager {
         ) { [weak self] _ in
             guard let self, let panel = self.panel else { return }
             self.isKeyboardInvited = true
-            panel.makeKeyAndOrderFront(nil)
+            panel.takeKeyboard()
         })
 
         for (name, isOpen) in [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)] {

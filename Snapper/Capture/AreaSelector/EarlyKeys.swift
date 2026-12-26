@@ -5,8 +5,8 @@ import Carbon.HIToolbox
 /// selector has the keyboard they would go to the app in front, where Return
 /// could send a half-written message.
 ///
-/// They are taken from every app, so never for long: until `release()`,
-/// Snapper becoming active or `limit`, whichever comes first.
+/// They are taken from every app, so never for long: until `release()`, just
+/// after Snapper becomes active or `limit`, whichever comes first.
 final class EarlyKeys {
     enum Key: Int {
         case enter = 36
@@ -21,31 +21,30 @@ final class EarlyKeys {
     private var timers: [Timer] = []
     private var activation: NSObjectProtocol?
 
-    /// `hold` takes a key and returns what gives it back.
+    /// `hold` takes a key and returns what gives it back. `keyUps` counts the
+    /// keys let go so far, in any app.
     init(
         limit: TimeInterval = EarlyKeys.limit,
-        isEnterDown: @escaping () -> Bool = { CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(Key.enter.rawValue)) },
+        isEnterDown: () -> Bool = { CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(Key.enter.rawValue)) },
+        keyUps: @escaping () -> UInt32 = { CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyUp) },
         hold: @escaping (Key, @escaping () -> Void) -> () -> Void = HeldKey.hold,
         pressed: @escaping (Key) -> Void
     ) {
         self.hold = hold
         self.pressed = pressed
-        take(.escape)
-        if isEnterDown() {
-            // Still down from choosing Area in the palette. Wait for that press
-            // to end, or it would repeat into this.
-            schedule(every: 0.01, repeats: true) { [weak self] timer in
-                guard !isEnterDown() else { return }
-                timer.invalidate()
-                self?.take(.enter)
-            }
-        } else {
-            take(.enter)
-        }
-        schedule(every: limit, repeats: false) { [weak self] _ in self?.release() }
+        take(.escape) { true }
+        // Return may still be down from choosing Area in the palette. That press
+        // isn't meant for this, but the next one is, however soon it comes.
+        let keyUpsBefore = isEnterDown() ? keyUps() : nil
+        take(.enter) { keyUps() != keyUpsBefore }
+        schedule(after: limit) { [weak self] in self?.release() }
         activation = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: nil
-        ) { [weak self] _ in self?.release() }
+        ) { [weak self] _ in
+            // A key pressed just before is still on its way here as a held one,
+            // and would be lost if it were given back at once.
+            self?.schedule(after: 0.25) { self?.release() }
+        }
     }
 
     deinit { release() }
@@ -59,12 +58,14 @@ final class EarlyKeys {
         activation = nil
     }
 
-    private func take(_ key: Key) {
-        releases.append(hold(key) { [weak self] in self?.pressed(key) })
+    private func take(_ key: Key, when isNewPress: @escaping () -> Bool) {
+        releases.append(hold(key) { [weak self] in
+            if isNewPress() { self?.pressed(key) }
+        })
     }
 
-    private func schedule(every interval: TimeInterval, repeats: Bool, _ action: @escaping (Timer) -> Void) {
-        let timer = Timer(timeInterval: interval, repeats: repeats, block: action)
+    private func schedule(after interval: TimeInterval, _ action: @escaping () -> Void) {
+        let timer = Timer(timeInterval: interval, repeats: false) { _ in action() }
         // Also while a menu is open or a window is dragged.
         RunLoop.main.add(timer, forMode: .common)
         timers.append(timer)

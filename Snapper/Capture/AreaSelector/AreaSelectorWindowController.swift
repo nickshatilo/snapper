@@ -129,8 +129,12 @@ final class AreaSelectorWindowController {
     private var lastArea: CGRect?
     private var earlyKeys: EarlyKeys?
     private var isTakingSnapshot = false
-    /// Return came while the snapshot was still being taken.
-    private var repeatsWhenReady = false
+    /// Set when Return came while the snapshot was still being taken: how
+    /// often anything had been pressed by then.
+    private var pressesAtReturn: [UInt32]?
+    /// How long after the shortcut such a Return still counts. Longer than the
+    /// keys are held, because Snapper has taken it and it must do something.
+    private static let patience: TimeInterval = 5
     private var displayBounds = CGRect.null
     private let completion: (AreaSelectionResult?) -> Void
     /// Screen contents captured before the overlays appear: drawn as the frozen
@@ -163,7 +167,7 @@ final class AreaSelectorWindowController {
         frozenSnapshot = nil
         installKeyMonitor()
         lastArea = offersLastArea ? LastArea.load()?.rect(on: LastArea.Screen.connected) : nil
-        repeatsWhenReady = false
+        pressesAtReturn = nil
 
         guard freezeScreen || showMagnifier else {
             presentOverlays(showMagnifier: showMagnifier)
@@ -175,7 +179,7 @@ final class AreaSelectorWindowController {
         if !NSApp.isActive {
             earlyKeys = EarlyKeys { [weak self] key in
                 switch key {
-                case .enter: self?.repeatLastArea()
+                case .enter: self?.pressReturn()
                 case .escape: self?.cancel()
                 }
             }
@@ -194,8 +198,8 @@ final class AreaSelectorWindowController {
             guard let self, !self.didFinish, !self.didClose else { return }
             self.isTakingSnapshot = false
             self.frozenSnapshot = snapshots.flatMap { self.makeFrozenSnapshot(from: $0) }
-            // After a long wait, Return was no longer meant for this.
-            if self.repeatsWhenReady, ProcessInfo.processInfo.systemUptime - start < EarlyKeys.limit {
+            // Anything pressed since says that they have moved on.
+            if self.pressesAtReturn == Self.presses(), ProcessInfo.processInfo.systemUptime - start < Self.patience {
                 self.repeatLastArea()
             } else {
                 self.presentOverlays(showMagnifier: showMagnifier)
@@ -293,8 +297,8 @@ final class AreaSelectorWindowController {
                 self.cancel()
                 return nil
             }
-            if event.type == .keyDown, [36, 76].contains(event.keyCode), self.area == nil, self.lastArea != nil {
-                if self.drag == nil, !event.isARepeat { self.repeatLastArea() }
+            if event.type == .keyDown, [36, 76].contains(event.keyCode), self.area != nil || self.lastArea != nil {
+                if !event.isARepeat { self.pressReturn() }
                 return nil
             }
             if event.type == .keyDown, self.area != nil {
@@ -314,15 +318,18 @@ final class AreaSelectorWindowController {
         }
     }
 
-    /// Return captures the open area, arrow keys move it and Option with an
-    /// arrow key resizes it. Returns whether the key was one of these.
+    /// Return captures the open area, or the last one with nothing drawn.
+    private func pressReturn() {
+        guard drag == nil, grab == nil else { return }
+        if let area { select(area.rect) } else { repeatLastArea() }
+    }
+
+    /// Arrow keys move the open area and Option with an arrow key resizes it.
+    /// Returns whether the key was one of these.
     private func adjust(with event: NSEvent) -> Bool {
         let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
         let offset: CGPoint
         switch event.keyCode {
-        case 36, 76:
-            if let area, drag == nil, grab == nil, !event.isARepeat { select(area.rect) }
-            return true
         case 123: offset = CGPoint(x: -step, y: 0)
         case 124: offset = CGPoint(x: step, y: 0)
         case 125: offset = CGPoint(x: 0, y: -step)
@@ -340,13 +347,20 @@ final class AreaSelectorWindowController {
     private var screens: [CGRect] { Array(overlayScreenFrames.values) }
 
     private func repeatLastArea() {
-        guard let lastArea, !didFinish, drag == nil, area == nil else { return }
+        guard let lastArea, !didFinish else { return }
         guard !isTakingSnapshot else {
-            repeatsWhenReady = true
+            pressesAtReturn = Self.presses()
             return
         }
         UserDefaults.standard.set(true, forKey: Constants.Keys.hasRepeatedArea)
         select(lastArea)
+    }
+
+    /// How often a key or mouse button has been pressed, in any app.
+    private static func presses() -> [UInt32] {
+        [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].map {
+            CGEventSource.counterForEventType(.combinedSessionState, eventType: $0)
+        }
     }
 
     private func installMouseMonitor() {

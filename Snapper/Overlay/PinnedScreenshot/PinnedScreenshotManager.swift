@@ -111,7 +111,12 @@ final class PinnedScreenshotManager {
         panel.isLocked = locked
         unrestored[id] = nil
         panels[panel.imageID] = panel
-        panel.makeKeyAndOrderFront(nil)
+        // Pins that come back at launch weren't asked for just now.
+        if persist {
+            panel.takeKeyboard()
+        } else {
+            panel.orderFront(nil)
+        }
         // Set after the initial frame/opacity so restoring doesn't persist
         // half-restored state.
         panel.onStateChange = { [weak self] in
