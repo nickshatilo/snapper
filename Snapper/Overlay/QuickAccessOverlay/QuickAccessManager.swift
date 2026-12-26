@@ -57,16 +57,6 @@ final class QuickAccessManager {
             self?.addCapture(info)
         }
         observerTokens.append(token)
-
-        let savedToken = NotificationCenter.default.addObserver(
-            forName: .captureSaved,
-            object: nil,
-            queue: .main
-        ) { [weak self] notification in
-            guard let info = notification.object as? CaptureSavedInfo else { return }
-            self?.finishSave(info)
-        }
-        observerTokens.append(savedToken)
     }
 
     private func observeLayoutChanges() {
@@ -109,7 +99,8 @@ final class QuickAccessManager {
         showPanel()
     }
 
-    /// The automatic save of a capture ended, with or without a file.
+    /// The automatic save of a capture ended, with or without a file. `info`
+    /// has a copy only if history has stored its record too.
     func finishSave(_ info: CaptureSavedInfo) {
         guard let save = pendingSaves.removeValue(forKey: info.recordID) else { return }
         if let index = captures.firstIndex(where: { $0.recordID == info.recordID }) {

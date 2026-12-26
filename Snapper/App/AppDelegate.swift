@@ -274,8 +274,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             queue: .main
         ) { [weak self] notification in
             guard let info = notification.object as? CaptureSavedInfo,
-                  let historyManager = self?.historyManager else { return }
-            MainActor.assumeIsolated { historyManager.captureSaved(info) }
+                  let self, let historyManager = self.historyManager else { return }
+            // Quick Access may only rely on what history has stored.
+            MainActor.assumeIsolated { self.quickAccessManager?.finishSave(historyManager.captureSaved(info)) }
             DispatchQueue.global(qos: .utility).async {
                 historyManager.indexText(in: info.result.image, for: info.recordID)
             }

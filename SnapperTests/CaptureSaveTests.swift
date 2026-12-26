@@ -137,6 +137,58 @@ final class CaptureSaveTests: XCTestCase {
 
     // MARK: - Failing writes
 
+    func testCaptureIsSafeOnlyOnceHistoryHasStoredItsRecordAndCopy() async throws {
+        let store = directory.appendingPathComponent("History.store")
+        let history = HistoryManager(storeURL: store)
+        let quickAccess = QuickAccessManager(appState: AppState(defaults: try XCTUnwrap(UserDefaults(suiteName: suiteName))))
+        let tokens = connect(history, quickAccess)
+        defer {
+            tokens.forEach(center.removeObserver)
+            quickAccess.captures.map(\.id).forEach(quickAccess.removeCapture)
+        }
+
+        // Too little for the database, enough for these small pictures.
+        try await withFailingWrites(past: 4096) {
+            for _ in 0..<21 {
+                await coordinator.finishCapture(result: result(), options: options(saveToFile: false))
+                await waitForSaves()
+            }
+            XCTAssertEqual(try copies().count, 21, "a record that wasn't stored is not a deleted one")
+        }
+        XCTAssertEqual(quickAccess.captures.count, 21, "none may be trimmed")
+        XCTAssertEqual(quickAccess.onlyCopyCount, 21)
+        XCTAssertEqual(storedSizes(in: store), [:], "nothing was stored")
+
+        // The disk has room again.
+        await coordinator.finishCapture(result: result(), options: options(saveToFile: false))
+        await waitForSaves()
+        XCTAssertEqual(quickAccess.onlyCopyCount, 21)
+        XCTAssertEqual(Array(storedSizes(in: store).keys), [quickAccess.captures[0].recordID])
+
+        // Discarding one still removes its copy, although it has no record.
+        history.delete(recordID: try XCTUnwrap(quickAccess.captures.last?.recordID))
+        await waitForMainQueue()
+        XCTAssertEqual(try copies().count, 21)
+    }
+
+    func testRecordThatCouldNotBeStoredAtFirstIsStoredWithItsCopy() async throws {
+        let store = directory.appendingPathComponent("History.store")
+        let history = HistoryManager(storeURL: store)
+        let id = UUID()
+        await withFailingWrites(past: 4096) {
+            history.saveCapture(result: result(), recordID: id)
+            await waitForMainQueue()
+        }
+
+        history.captureSaved(CaptureCoordinator.save(
+            result(), recordID: id, thumbnail: nil, exportData: nil,
+            options: options(saveToFile: false), historyDirectory: directory
+        ))
+
+        XCTAssertGreaterThan(try XCTUnwrap(storedSizes(in: store)[id]), 0)
+        XCTAssertEqual(try copies().count, 1)
+    }
+
     func testCutOffFileIsNotASavedCapture() async throws {
         let existing = directory.appendingPathComponent("existing.png")
         try Data("earlier version".utf8).write(to: existing)
@@ -164,6 +216,37 @@ final class CaptureSaveTests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    /// As the app delegate does.
+    private func connect(_ history: HistoryManager, _ quickAccess: QuickAccessManager) -> [NSObjectProtocol] {
+        [
+            center.addObserver(forName: .captureCompleted, object: nil, queue: nil) {
+                guard let info = $0.object as? CaptureCompletedInfo else { return }
+                quickAccess.addCapture(info)
+                history.saveCapture(result: info.result, recordID: info.recordID)
+            },
+            center.addObserver(forName: .captureSaved, object: nil, queue: nil) { notification in
+                guard let info = notification.object as? CaptureSavedInfo else { return }
+                MainActor.assumeIsolated { quickAccess.finishSave(history.captureSaved(info)) }
+            },
+        ]
+    }
+
+    /// What another launch would find.
+    private func storedSizes(in store: URL) -> [UUID: Int] {
+        let history = HistoryManager(storeURL: store)
+        return withExtendedLifetime(history) {
+            Dictionary(uniqueKeysWithValues: history.fetchAll().map { ($0.id, $0.fileSize) })
+        }
+    }
+
+    private func copies() throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: directory.appendingPathComponent("originals").path)
+    }
+
+    private func waitForMainQueue() async {
+        await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+    }
 
     private func result(scale: CGFloat = 1) -> CaptureResult {
         CaptureResult(
