@@ -3,17 +3,20 @@ import Carbon.HIToolbox
 
 final class HotkeyManager {
     private let appState: AppState
-    fileprivate var eventTap: CFMachPort?
-    private var runLoopSource: CFRunLoopSource?
-    private var retapTimer: Timer?
+    private var eventTap: HotkeyEventTap?
     private var permissionRetryTimer: Timer?
     private var carbonHandlerRef: EventHandlerRef?
     private var carbonHotKeyRefs: [UInt32: EventHotKeyRef] = [:]
     private var carbonHotkeyActionsByID: [UInt32: HotkeyAction] = [:]
     private var fallbackGlobalMonitor: Any?
     private var fallbackLocalMonitor: Any?
-    private var bindingsObserver: NSObjectProtocol?
-    private var hasLoggedMissingPermission = false
+    private var observers: [(center: NotificationCenter, token: NSObjectProtocol)] = []
+    /// Kept because an observation ends with the defaults object it watches.
+    private let systemShortcutDefaults = UserDefaults(suiteName: "com.apple.symbolichotkeys")
+    private var systemShortcutsObservation: NSKeyValueObservation?
+    /// Enabled macOS shortcuts. Cached because listing them takes several
+    /// milliseconds.
+    private var systemShortcuts: Set<HotkeyBinding> = []
     private var hasShownEventTapFailurePrompt = false
     private var permissionRetryCount = 0
     private let maxPermissionRetries = 40
@@ -25,15 +28,18 @@ final class HotkeyManager {
     /// paths at once (event tap + Carbon, or Carbon + NSEvent fallback).
     private var lastDispatched: (action: HotkeyAction, at: Date)?
 
+    /// Also called when permission or macOS's own shortcuts may have changed,
+    /// because that too can leave the app without a working shortcut.
     var onBindingsReloaded: (() -> Void)?
 
     /// An installed tap with no capture bindings cannot replace the menu.
-    /// Without a tap, count only the shortcuts Carbon actually registered.
+    /// Without a tap, count only the shortcuts Carbon actually registered and
+    /// macOS doesn't take first.
     var hasActiveGlobalHotkeys: Bool {
         if let eventTap {
-            return CGEvent.tapIsEnabled(tap: eventTap) && Self.hasCaptureShortcut(bindings.keys)
+            return eventTap.isEnabled && Self.hasCaptureShortcut(bindings.keys)
         }
-        return Self.hasCaptureShortcut(carbonHotkeyActionsByID.values)
+        return Self.hasCaptureShortcut(carbonHotkeyActionsByID.values.filter { !isTakenBySystem($0) })
     }
 
     static func hasCaptureShortcut(_ actions: some Sequence<HotkeyAction>) -> Bool {
@@ -43,47 +49,48 @@ final class HotkeyManager {
     init(appState: AppState) {
         self.appState = appState
         self.bindings = appState.hotkeyBindings
-        bindingsObserver = NotificationCenter.default.addObserver(
-            forName: .hotkeyBindingsChanged,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            self?.reloadBindings()
+        observe(.default, .hotkeyBindingsChanged) { $0.reloadBindings() }
+        // Nothing polls the tap while it works. These are the moments it can
+        // be lost, or become needed, without the tap itself being told.
+        observe(NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification) { $0.recheckSoon() }
+        observe(NSWorkspace.shared.notificationCenter, NSWorkspace.sessionDidBecomeActiveNotification) { $0.recheckSoon() }
+        // Undocumented; sent when any app's Accessibility permission changes.
+        observe(DistributedNotificationCenter.default(), Notification.Name("com.apple.accessibility.api")) { $0.recheckSoon() }
+        systemShortcutsObservation = systemShortcutDefaults?.observe(\.AppleSymbolicHotKeys) { [weak self] _, _ in
+            self?.recheckSoon()
         }
     }
 
     deinit {
-        if let bindingsObserver {
-            NotificationCenter.default.removeObserver(bindingsObserver)
+        for observer in observers {
+            observer.center.removeObserver(observer.token)
         }
         stop()
     }
 
+    private func observe(
+        _ center: NotificationCenter,
+        _ name: Notification.Name,
+        _ handler: @escaping (HotkeyManager) -> Void
+    ) {
+        let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            if let self { handler(self) }
+        }
+        observers.append((center, token))
+    }
+
     func start() {
         bindings = appState.hotkeyBindings
-        installCarbonHotkeysIfNeeded()
-        installEventTapIfAllowed()
-        if eventTap == nil {
-            installFallbackMonitorsIfNeeded()
-        } else {
-            removeFallbackMonitors()
+        if carbonHandlerRef == nil {
+            systemShortcuts = Self.currentSystemShortcuts()
+            installCarbonHotkeys()
         }
-        startPermissionRetry()
+        updateEventTap()
     }
 
     func stop() {
-        retapTimer?.invalidate()
-        retapTimer = nil
-        permissionRetryTimer?.invalidate()
-        permissionRetryTimer = nil
-        if let source = runLoopSource {
-            CFRunLoopRemoveSource(CFRunLoopGetCurrent(), source, .commonModes)
-        }
-        if let tap = eventTap {
-            CGEvent.tapEnable(tap: tap, enable: false)
-        }
-        eventTap = nil
-        runLoopSource = nil
+        stopPermissionRetry()
+        removeEventTap()
         removeFallbackMonitors()
         unregisterCarbonHotkeys()
     }
@@ -94,18 +101,36 @@ final class HotkeyManager {
             unregisterCarbonHotkeyRefs()
             registerCarbonHotkeys()
         }
+        eventTap?.setBindings(bindings)
+        updateEventTap()
         onBindingsReloaded?()
     }
 
-    // MARK: - Matching & dispatch
-
-    private func action(forKeyCode keyCode: Int, flags: CGEventFlags) -> HotkeyAction? {
-        bindings.first(where: { $0.value.matches(keyCode: keyCode, flags: flags) })?.key
+    /// Waits a moment, because macOS announces permission and shortcut changes
+    /// slightly before they can be read back.
+    private func recheckSoon() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self else { return }
+            self.systemShortcuts = Self.currentSystemShortcuts()
+            self.updateEventTap()
+            self.onBindingsReloaded?()
+        }
     }
 
-    fileprivate func dispatch(_ action: HotkeyAction) {
+    // MARK: - Dispatch
+
+    /// Called from the main thread and the event tap's.
+    private func press(_ action: HotkeyAction) {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
+            // While a shortcut is being recorded, hand bound combos to the
+            // recorder (so it can report the conflict) instead of acting.
+            if let recorder = HotkeyRecorderNSView.activeRecorder {
+                if let binding = self.bindings[action] {
+                    recorder.receiveInterceptedBinding(binding)
+                }
+                return
+            }
             let now = Date()
             if let last = self.lastDispatched,
                last.action == action,
@@ -127,10 +152,48 @@ final class HotkeyManager {
         }
     }
 
-    // MARK: - CGEvent tap (primary path; can suppress system shortcuts)
+    // MARK: - Event tap (only for shortcuts Carbon can't deliver)
+
+    private func isTakenBySystem(_ action: HotkeyAction) -> Bool {
+        bindings[action].map(systemShortcuts.contains) ?? false
+    }
+
+    /// Carbon costs other apps nothing, but macOS's own shortcuts win over it
+    /// and it can refuse a combination.
+    private var needsEventTap: Bool {
+        carbonHotKeyRefs.count < bindings.count || bindings.keys.contains(where: isTakenBySystem)
+    }
+
+    private func updateEventTap() {
+        guard needsEventTap else {
+            removeEventTap()
+            removeFallbackMonitors()
+            stopPermissionRetry()
+            return
+        }
+
+        let isAllowed = PermissionChecker.isAccessibilityGranted()
+        if let eventTap {
+            eventTap.enable()
+            if !isAllowed || !eventTap.isEnabled {
+                removeEventTap()
+            }
+        }
+        if eventTap == nil, isAllowed {
+            installEventTap()
+        }
+
+        if eventTap == nil {
+            installFallbackMonitorsIfNeeded()
+            startPermissionRetry()
+        } else {
+            removeFallbackMonitors()
+            stopPermissionRetry()
+        }
+    }
 
     private func startPermissionRetry() {
-        guard permissionRetryTimer == nil, eventTap == nil else { return }
+        guard permissionRetryTimer == nil else { return }
         permissionRetryCount = 0
         permissionRetryTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] timer in
             guard let self else {
@@ -143,106 +206,81 @@ final class HotkeyManager {
                 self.permissionRetryTimer = nil
                 return
             }
-            self.installEventTapIfAllowed()
+            self.updateEventTap()
         }
     }
 
-    private func installEventTapIfAllowed() {
-        guard eventTap == nil else { return }
-        guard PermissionChecker.isAccessibilityGranted() else {
-            if !hasLoggedMissingPermission {
-                print("Accessibility permission not granted, hotkeys disabled")
-                hasLoggedMissingPermission = true
-            }
-            return
-        }
-
-        hasLoggedMissingPermission = false
-        installEventTap()
-        if eventTap != nil {
-            removeFallbackMonitors()
-            permissionRetryTimer?.invalidate()
-            permissionRetryTimer = nil
-            startHealthCheck()
-        }
+    private func stopPermissionRetry() {
+        permissionRetryTimer?.invalidate()
+        permissionRetryTimer = nil
     }
 
     private func installEventTap() {
-        let mask: CGEventMask = (1 << CGEventType.keyDown.rawValue)
-        let selfPtr = Unmanaged.passUnretained(self).toOpaque()
-
-        eventTap = CGEvent.tapCreate(
-            tap: .cgSessionEventTap,
-            place: .headInsertEventTap,
-            options: .defaultTap,
-            eventsOfInterest: mask,
-            callback: hotkeyCallback,
-            userInfo: selfPtr
+        let tap = HotkeyEventTap(
+            bindings: bindings,
+            onPress: { [weak self] in self?.press($0) },
+            onDisabled: { [weak self] in self?.recheckSoon() }
         )
-
-        guard let tap = eventTap else {
-            print("Failed to create CGEvent tap")
-            if !hasShownEventTapFailurePrompt {
-                hasShownEventTapFailurePrompt = true
-                DispatchQueue.main.async {
-                    let alert = NSAlert()
-                    alert.alertStyle = .warning
-                    alert.messageText = "Hotkeys Need Input Monitoring"
-                    alert.informativeText = "Snapper couldn't install global hotkeys. Enable Snapper in Privacy & Security > Input Monitoring, then relaunch Snapper."
-                    alert.addButton(withTitle: "Open Settings")
-                    alert.addButton(withTitle: "Cancel")
-                    let response = alert.runModal()
-                    if response == .alertFirstButtonReturn {
-                        PermissionChecker.openInputMonitoringSettings()
-                    }
-                }
-            }
+        if tap.start() {
+            eventTap = tap
             return
         }
 
-        runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-        CFRunLoopAddSource(CFRunLoopGetCurrent(), runLoopSource, .commonModes)
-        CGEvent.tapEnable(tap: tap, enable: true)
-    }
-
-    private func startHealthCheck() {
-        retapTimer?.invalidate()
-        retapTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
-            guard let self, let tap = self.eventTap else { return }
-            if !CGEvent.tapIsEnabled(tap: tap) {
-                CGEvent.tapEnable(tap: tap, enable: true)
+        print("Failed to create CGEvent tap")
+        guard !hasShownEventTapFailurePrompt else { return }
+        hasShownEventTapFailurePrompt = true
+        DispatchQueue.main.async {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Hotkeys Need Input Monitoring"
+            alert.informativeText = "Snapper couldn't install global hotkeys. Enable Snapper in Privacy & Security > Input Monitoring, then relaunch Snapper."
+            alert.addButton(withTitle: "Open Settings")
+            alert.addButton(withTitle: "Cancel")
+            let response = alert.runModal()
+            if response == .alertFirstButtonReturn {
+                PermissionChecker.openInputMonitoringSettings()
             }
         }
     }
 
-    fileprivate func handleKeyEvent(_ event: CGEvent) -> CGEvent? {
-        let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
-        guard let action = action(forKeyCode: keyCode, flags: event.flags) else {
-            return event
-        }
-        // Suppress the event (including key repeats) so a colliding system
-        // shortcut (e.g. ⌘⇧3) doesn't also fire.
-        if event.getIntegerValueField(.keyboardEventAutorepeat) != 0 {
-            // Holding the shortcut must not fire it again on every repeat.
-            return nil
-        }
-        if let recorder = HotkeyRecorderNSView.activeRecorder, let binding = bindings[action] {
-            // While a shortcut is being recorded, hand bound combos to the
-            // recorder (so it can report the conflict) instead of acting.
-            DispatchQueue.main.async {
-                recorder.receiveInterceptedBinding(binding)
-            }
-            return nil
-        }
-        dispatch(action)
-        return nil
+    private func removeEventTap() {
+        eventTap?.stop()
+        eventTap = nil
     }
 
-    // MARK: - Carbon hotkeys (backup path)
+    private static func currentSystemShortcuts() -> Set<HotkeyBinding> {
+        var list: Unmanaged<CFArray>?
+        guard CopySymbolicHotKeys(&list) == noErr,
+              let entries = list?.takeRetainedValue() as? [[String: Any]] else {
+            // Assume the usual screenshot keys, so the tap still guards them.
+            return Set(HotkeyBinding.defaultBindings.values)
+        }
+        return enabledShortcuts(in: entries)
+    }
 
-    private func installCarbonHotkeysIfNeeded() {
-        guard carbonHandlerRef == nil else { return }
+    static func enabledShortcuts(in entries: [[String: Any]]) -> Set<HotkeyBinding> {
+        Set(entries.compactMap { entry in
+            guard entry[kHISymbolicHotKeyEnabled as String] as? Bool == true,
+                  let keyCode = entry[kHISymbolicHotKeyCode as String] as? Int,
+                  let modifiers = entry[kHISymbolicHotKeyModifiers as String] as? Int else {
+                return nil
+            }
+            return HotkeyBinding(keyCode: keyCode, modifiers: cgEventFlags(fromCarbon: modifiers))
+        })
+    }
 
+    private static func cgEventFlags(fromCarbon modifiers: Int) -> CGEventFlags {
+        var result = CGEventFlags()
+        if modifiers & cmdKey != 0 { result.insert(.maskCommand) }
+        if modifiers & shiftKey != 0 { result.insert(.maskShift) }
+        if modifiers & optionKey != 0 { result.insert(.maskAlternate) }
+        if modifiers & controlKey != 0 { result.insert(.maskControl) }
+        return result
+    }
+
+    // MARK: - Carbon hotkeys
+
+    private func installCarbonHotkeys() {
         var eventType = EventTypeSpec(
             eventClass: OSType(kEventClassKeyboard),
             eventKind: OSType(kEventHotKeyPressed)
@@ -318,11 +356,6 @@ final class HotkeyManager {
     }
 
     fileprivate func handleCarbonHotkeyEvent(_ event: EventRef?) {
-        // Event tap has priority because it can suppress system screenshots.
-        if eventTap != nil {
-            return
-        }
-
         guard let event else { return }
         var hotKeyID = EventHotKeyID()
         let status = GetEventParameter(
@@ -337,15 +370,7 @@ final class HotkeyManager {
 
         guard status == noErr, hotKeyID.signature == carbonSignature else { return }
         guard let action = carbonHotkeyActionsByID[hotKeyID.id] else { return }
-        // Carbon consumes registered combos before the recorder's key monitor
-        // sees them, so forward them while a shortcut is being recorded.
-        if let recorder = HotkeyRecorderNSView.activeRecorder {
-            if let binding = bindings[action] {
-                recorder.receiveInterceptedBinding(binding)
-            }
-            return
-        }
-        dispatch(action)
+        press(action)
     }
 
     // MARK: - NSEvent fallback (no Accessibility permission)
@@ -376,10 +401,6 @@ final class HotkeyManager {
     }
 
     private func handleFallbackHotkey(_ event: NSEvent) {
-        // Event tap has priority because it can suppress system screenshots.
-        if eventTap != nil {
-            return
-        }
         // Key repeats must not re-fire a held shortcut; while recording, the
         // recorder's own monitor receives the key instead.
         if event.isARepeat || HotkeyRecorderNSView.activeRecorder != nil {
@@ -388,10 +409,12 @@ final class HotkeyManager {
 
         // Handle every binding here rather than deferring to Carbon: the
         // system-reserved screenshot shortcuts (⌘⇧3/⌘⇧4) never reach
-        // RegisterEventHotKey handlers, and dispatch() dedups the rest.
+        // RegisterEventHotKey handlers, and press() dedups the rest.
         let flags = cgEventFlags(from: event.modifierFlags)
-        guard let action = action(forKeyCode: Int(event.keyCode), flags: flags) else { return }
-        dispatch(action)
+        guard let action = bindings.first(where: {
+            $0.value.matches(keyCode: Int(event.keyCode), flags: flags)
+        })?.key else { return }
+        press(action)
     }
 
     private func cgEventFlags(from flags: NSEvent.ModifierFlags) -> CGEventFlags {
@@ -404,33 +427,6 @@ final class HotkeyManager {
     }
 }
 
-private func hotkeyCallback(
-    proxy: CGEventTapProxy,
-    type: CGEventType,
-    event: CGEvent,
-    userInfo: UnsafeMutableRawPointer?
-) -> Unmanaged<CGEvent>? {
-    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-        if let userInfo {
-            let manager = Unmanaged<HotkeyManager>.fromOpaque(userInfo).takeUnretainedValue()
-            if let tap = manager.eventTap {
-                CGEvent.tapEnable(tap: tap, enable: true)
-            }
-        }
-        return Unmanaged.passUnretained(event)
-    }
-
-    guard type == .keyDown, let userInfo else {
-        return Unmanaged.passUnretained(event)
-    }
-
-    let manager = Unmanaged<HotkeyManager>.fromOpaque(userInfo).takeUnretainedValue()
-    if let modifiedEvent = manager.handleKeyEvent(event) {
-        return Unmanaged.passUnretained(modifiedEvent)
-    }
-    return nil
-}
-
 private func carbonHotkeyCallback(
     handler: EventHandlerCallRef?,
     event: EventRef?,
@@ -440,4 +436,11 @@ private func carbonHotkeyCallback(
     let manager = Unmanaged<HotkeyManager>.fromOpaque(userInfo).takeUnretainedValue()
     manager.handleCarbonHotkeyEvent(event)
     return noErr
+}
+
+private extension UserDefaults {
+    /// Named after its key, which is what makes it observable.
+    @objc dynamic var AppleSymbolicHotKeys: [String: Any]? {
+        dictionary(forKey: "AppleSymbolicHotKeys")
+    }
 }
