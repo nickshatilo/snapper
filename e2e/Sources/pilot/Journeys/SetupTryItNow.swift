@@ -90,6 +90,8 @@ extension Journey {
 
         try snapper.start()
         _ = try snapper.wait(for: "Press Control Option A")
+        Input.pause(2)
+        try expect(snapper.find("Check for updates automatically?") == nil, "The updater's question covers setup")
         stage.note("After a restart, setup is back at the last step with the person's own shortcut")
 
         Input.press(kVK_ANSI_A, shortcut)

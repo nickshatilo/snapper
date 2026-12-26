@@ -36,7 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ProcessInfo.processInfo.disableAutomaticTermination("Snapper should stay alive as a menu bar utility.")
 
         // Updates
-        updateManager = UpdateManager()
+        updateManager = UpdateManager(startingUpdater: !appState.isFirstRun)
 
         // Core services
         menuBarController = MenuBarController(appState: appState)
@@ -142,6 +142,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showOnboarding() {
         onboardingWindowController = OnboardingWindowController(appState: appState)
         onboardingWindowController?.showWindow(nil)
+
+        // On the second launch the updater asks about automatic checks. Setup
+        // can need a relaunch, and that question would land on top of it.
+        var token: NSObjectProtocol?
+        token = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: onboardingWindowController?.window, queue: .main
+        ) { [weak self] _ in
+            token.map(NotificationCenter.default.removeObserver)
+            MainActor.assumeIsolated { self?.updateManager?.start() }
+        }
     }
 
     private func observeNotifications() {
