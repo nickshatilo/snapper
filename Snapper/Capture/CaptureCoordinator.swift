@@ -120,6 +120,7 @@ final class CaptureCoordinator {
     private func captureFullscreen(options: CaptureOptions) {
         Task {
             do {
+                let appName = ScreenWindow.frontmostApp(windows: ScreenWindow.onScreen())
                 let capture = try await captureService.captureAllDisplays(retinaScale: options.retina2x)
                 let result = CaptureResult(
                     image: capture.image,
@@ -127,7 +128,7 @@ final class CaptureCoordinator {
                     timestamp: Date(),
                     sourceRect: capture.sourceRect,
                     windowName: nil,
-                    applicationName: nil,
+                    applicationName: appName,
                     scale: capture.scale
                 )
                 await finishCapture(result: result, options: options)
@@ -154,6 +155,8 @@ final class CaptureCoordinator {
 
             Task {
                 do {
+                    // A frozen image shows the windows as they were back then.
+                    let windows = selection.frozenImage == nil ? ScreenWindow.onScreen() : selection.frozenWindows
                     let image: CGImage
                     if let frozenImage = selection.frozenImage {
                         image = frozenImage
@@ -169,7 +172,7 @@ final class CaptureCoordinator {
                         timestamp: Date(),
                         sourceRect: cgRect,
                         windowName: nil,
-                        applicationName: nil,
+                        applicationName: ScreenWindow.appFilling(cgRect, windows: windows),
                         scale: rect.width > 0 ? CGFloat(image.width) / rect.width : 1
                     )
                     await self.finishCapture(result: result, options: options)
