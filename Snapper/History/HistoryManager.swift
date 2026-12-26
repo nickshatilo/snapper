@@ -397,6 +397,8 @@ final class HistoryManager {
             // A record that couldn't be stored leaves just its copy to delete.
             do {
                 guard try Self.fetchRecord(recordID, in: modelContainer.mainContext) == nil else { return }
+                // A save still running must not bring it back.
+                savesInProgress.remove(recordID)
                 if !removeOriginal(for: recordID, size: 0) { reportUndeletable(1) }
             } catch {}
         }

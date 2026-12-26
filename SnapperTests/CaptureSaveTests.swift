@@ -189,6 +189,27 @@ final class CaptureSaveTests: XCTestCase {
         XCTAssertEqual(try copies().count, 1)
     }
 
+    func testCaptureDiscardedBeforeItsRecordCouldBeStoredStaysGone() async throws {
+        let store = directory.appendingPathComponent("History.store")
+        let history = HistoryManager(storeURL: store)
+        let id = UUID()
+        await withFailingWrites(past: 4096) {
+            history.saveCapture(result: result(), recordID: id)
+            await waitForMainQueue()
+        }
+        history.delete(recordID: id)
+        await waitForMainQueue()
+
+        // Its save was still running.
+        history.captureSaved(CaptureCoordinator.save(
+            result(), recordID: id, thumbnail: nil, exportData: nil,
+            options: options(saveToFile: false), historyDirectory: directory
+        ))
+
+        XCTAssertEqual(storedSizes(in: store), [:])
+        XCTAssertEqual(try copies(), [])
+    }
+
     func testCutOffFileIsNotASavedCapture() async throws {
         let existing = directory.appendingPathComponent("existing.png")
         try Data("earlier version".utf8).write(to: existing)
