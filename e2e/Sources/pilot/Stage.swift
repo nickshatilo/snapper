@@ -80,7 +80,8 @@ final class Stage {
 
     var savedFiles: [URL] {
         ((try? FileManager.default.contentsOfDirectory(at: captures, includingPropertiesForKeys: nil)) ?? [])
-            .filter { !$0.lastPathComponent.hasPrefix(".") }
+            // A save is written under another name first, "….png.sb-…".
+            .filter { !$0.lastPathComponent.hasPrefix(".") && !$0.lastPathComponent.contains(".sb-") }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
 
