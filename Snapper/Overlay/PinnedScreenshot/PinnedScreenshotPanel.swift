@@ -104,6 +104,16 @@ final class PinnedScreenshotPanel: NSPanel {
     override var canBecomeKey: Bool { !isLocked }
     override var canBecomeMain: Bool { false }
 
+    override func sendEvent(_ event: NSEvent) {
+        // The lock button lies under the invisible title bar, which can keep
+        // clicks to itself.
+        if showsLock, event.type == .leftMouseDown, let contentView,
+           lockBadge.frame.contains(contentView.convert(event.locationInWindow, from: nil)) {
+            return toggleLock()
+        }
+        super.sendEvent(event)
+    }
+
     override func scrollWheel(with event: NSEvent) {
         let delta = event.scrollingDeltaY * 0.01
         currentOpacity = max(0.1, min(1.0, currentOpacity + delta))
