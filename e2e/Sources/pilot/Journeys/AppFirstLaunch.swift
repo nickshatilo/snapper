@@ -41,7 +41,7 @@ extension Journey {
         }
         defer { try? FileManager.default.removeItem(at: saved!) }
         let origin = CGPoint(x: area.minX - page.minX, y: area.minY - page.minY)
-        try stage.expectPage(Pixels(file: saved!)!, at: origin, size: area.size, what: "The first capture")
+        try stage.expectPage(stage.pixels(of: saved!), at: origin, size: area.size, what: "The first capture")
 
         try expect(snapper.quit(), "Snapper didn't quit")
         try snapper.start()
