@@ -17,6 +17,10 @@ extension Journey {
             Input.pause(0.3)
             Input.drag(from: CGPoint(x: 200, y: 200), to: CGPoint(x: 600, y: 500))
             _ = try stage.nextSavedFile(after: earlier)
+            // Its buttons show only under the mouse.
+            try waitFor("the thumbnail") { snapper.thumbnails != nil }
+            Input.pause(0.5)
+            Input.move(to: CGPoint(x: snapper.thumbnails!.midX, y: snapper.thumbnails!.midY))
             try waitForButton("Edit").click()
             _ = try snapper.wait(for: "Annotation Editor", role: kAXWindowRole)
             // The window is still settling when its first button appears.

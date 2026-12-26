@@ -13,7 +13,11 @@ extension Journey {
         let size = CGSize(width: 400, height: 240)
         let picture = page(size)
         try write(turned(picture), to: file("plan.tiff"), as: .tiff, orientation: .right)
-        for name in ["panel.png", "window.png", "icon.png"] { try write(picture, to: file(name), as: .png) }
+        try write(picture, to: file("panel.png"), as: .png)
+        // On their own, so both fit a narrow Finder window.
+        let drops = folder.appendingPathComponent("drops")
+        try FileManager.default.createDirectory(at: drops, withIntermediateDirectories: true)
+        for name in ["window.png", "icon.png"] { try write(picture, to: drops.appendingPathComponent(name), as: .png) }
         try Data("Not a picture".utf8).write(to: file("notes.txt"))
         let original = try Data(contentsOf: file("plan.tiff"))
 
@@ -80,13 +84,13 @@ extension Journey {
 
         // Finder on the left, an editor's right edge clear of it.
         let screen = NSScreen.screens[0].frame
-        try Shell.run("/usr/bin/open", [folder.path])
+        try Shell.run("/usr/bin/open", [drops.path])
         func icon(_ name: String) throws -> CGPoint {
             var frame = CGRect.zero
             try waitFor("“\(name)” in Finder", timeout: 15) {
                 guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first else { return false }
                 let app = Element(AXUIElementCreateApplication(finder.processIdentifier))
-                guard let window = app.first(where: { $0.role == kAXWindowRole && $0.title == folder.lastPathComponent }) else { return false }
+                guard let window = app.first(where: { $0.role == kAXWindowRole && $0.title == drops.lastPathComponent }) else { return false }
                 place(window, CGRect(x: 0, y: 40, width: 480, height: 420))
                 frame = window.first(where: { [$0.title, $0.label, $0.value].contains(name) })?.frame ?? .zero
                 return !frame.isEmpty
@@ -102,7 +106,7 @@ extension Journey {
         stage.note("Dropping a picture on an editor opened it")
 
         // Finder is behind the new editor now.
-        try Shell.run("/usr/bin/open", [folder.path])
+        try Shell.run("/usr/bin/open", [drops.path])
         Input.pause(1)
         guard let process = snapper.process,
               let menuBarIcon = Element(AXUIElementCreateApplication(process.processIdentifier)).menuBarIcon?.frame else {
