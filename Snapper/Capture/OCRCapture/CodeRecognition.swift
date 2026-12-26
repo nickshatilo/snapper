@@ -43,7 +43,12 @@ struct CopiedContent: Equatable {
             return !codes.contains { $0.imageRect.contains(center) }
         }
         // Digits under a bar code, or a link under its QR code, only repeat it.
-        let others = blocks.filter { block in !codes.contains { $0.payload.contains(block.text) } }
+        // Single words don't: a menu's heading may well be in its link.
+        let payloads = Set(codes.map { Self.bare($0.payload) })
+        let others = TextRecognitionService.lines(from: blocks)
+            .filter { line in !payloads.contains(Self.bare(line.map(\.text).joined())) }
+            .flatMap { $0 }
+            .filter { !payloads.contains(Self.bare($0.text)) }
         func room(_ rects: [CGRect]) -> CGFloat { rects.reduce(0) { $0 + $1.width * $1.height } }
 
         if let code = codes.first, room(codes.map(\.imageRect)) >= room(others.map(\.imageRect)) {
@@ -59,6 +64,14 @@ struct CopiedContent: Equatable {
             text = TextRecognitionService.composeText(from: blocks)
             message = codes.isEmpty ? "Copied" : "Copied the text, not the code"
         }
+    }
+
+    /// As people print it: without spaces, capitals or the start of a link.
+    private static func bare(_ text: String) -> String {
+        var text = text.lowercased().filter { !$0.isWhitespace }
+        for start in ["https://", "http://", "www."] where text.hasPrefix(start) { text.removeFirst(start.count) }
+        if text.hasSuffix("/") { text.removeLast() }
+        return text
     }
 
     private static func linkHost(_ payload: String) -> String? {
