@@ -78,10 +78,9 @@ extension Journey {
             "snapper://capture/area?saveDirectory=/tmp", "snapper://history/clear",
         ]
         for link in unknown {
-            let message = { snapper.windows.contains { $0.layer == Int(CGWindowLevelForKey(.statusWindow)) && $0.frame.height == 58 } }
             try open(link)
-            try waitFor("a short message about \(link)") { message() }
-            try waitFor("the message to go") { covers() == 0 && !message() }
+            try waitFor("a short message about \(link)") { stage.statusMessageIsShown }
+            try waitFor("the message to go") { covers() == 0 && !stage.statusMessageIsShown }
         }
         try expectFor(4, { covers() == 0 }, "An unknown link started a capture")
         try waitForThePage()

@@ -21,7 +21,8 @@ extension Stage {
     }
 
     var statusMessageIsShown: Bool {
-        snapper.windows.contains { $0.layer == Int(CGWindowLevelForKey(.statusWindow)) && $0.frame.height == 58 }
+        // It floats like the thumbnails, but nothing else is this tall.
+        snapper.windows.contains { $0.layer == Int(CGWindowLevelForKey(.floatingWindow)) && $0.frame.height == 58 }
     }
 
     /// Waits for the next saved capture and fails unless it shows `area` of

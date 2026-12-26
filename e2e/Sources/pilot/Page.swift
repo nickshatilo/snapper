@@ -14,6 +14,7 @@ enum Page {
             styleMask: .borderless, backing: .buffered, defer: false
         )
         window.title = "Snapper test page"
+        window.hasShadow = ProcessInfo.processInfo.environment["PAGE_SHADOW"] != nil
         window.colorSpace = .sRGB
         window.contentView = text.isEmpty ? PatternView() : TextView(text)
         window.makeKeyAndOrderFront(nil)
