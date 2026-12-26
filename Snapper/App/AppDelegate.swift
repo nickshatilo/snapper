@@ -95,6 +95,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotkeyManager?.start()
         enforceReachability()
         Automation.shared.start(appState: appState)
+
+        // Not while the Mac may still be starting up.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { historyManager.readMissedText() }
     }
 
     /// snapper:// links, Finder's Open With, and files dropped on the app's
@@ -297,9 +300,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let info = notification.object as? CaptureSavedInfo,
                   let self, let historyManager = self.historyManager else { return }
             // Quick Access may only rely on what history has stored.
-            MainActor.assumeIsolated { self.quickAccessManager?.finishSave(historyManager.captureSaved(info)) }
-            DispatchQueue.global(qos: .utility).async {
-                historyManager.indexText(in: info.result.image, for: info.recordID)
+            MainActor.assumeIsolated {
+                self.quickAccessManager?.finishSave(historyManager.captureSaved(info))
+                historyManager.readText(of: info.recordID)
             }
         }
         observerTokens.append(captureSavedToken)
