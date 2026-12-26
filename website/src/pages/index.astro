@@ -4,6 +4,7 @@ import Shortcuts from "../components/Shortcuts.astro";
 import Stickers from "../components/Stickers.astro";
 import LiftPhoto from "../components/LiftPhoto.astro";
 import CaptureDemo from "../components/CaptureDemo.astro";
+import Cover from "../components/Cover.astro";
 import balloons from "../assets/balloons.webp";
 
 const title = "Snapper — Screenshot Tool for macOS";
@@ -115,6 +116,11 @@ const dmg = "https://github.com/nickshatilo/snapper/releases/latest/download/Sna
         <p>Click a capture thumbnail to open the editor, or drag it straight into a chat.</p>
         <AppTour />
       </section>
+      <section id="private">
+        <h2>Cover the <span class="inked">rest.</span></h2>
+        <p>Your Mac finds emails, phone numbers and card numbers. You decide what to hide.</p>
+        <Cover />
+      </section>
       <section class="workflow">
         <div>
           <h2>Make it yours.</h2>
@@ -136,6 +142,10 @@ const dmg = "https://github.com/nickshatilo/snapper/releases/latest/download/Sna
           <details>
             <summary>Manage local history</summary>
             <p>Set a retention period in History settings or select several captures to remove at once. Removing a history entry leaves the saved file on disk.</p>
+          </details>
+          <details>
+            <summary>Keep it on your Mac</summary>
+            <p>Captures, history and recognized text never leave your Mac unless you share them. There’s no account. Snapper goes online only to check for updates.</p>
           </details>
         </div>
       </section>
@@ -231,6 +241,16 @@ const dmg = "https://github.com/nickshatilo/snapper/releases/latest/download/Sna
     rotate: -2deg;
     transform-origin: left center;
   }
+  .inked { position: relative; isolation: isolate; color: var(--paper); padding-inline: .14em .1em; }
+  .inked::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: .06em 0 0;
+    border-radius: .1em;
+    background: var(--ink);
+    transform-origin: left center;
+  }
   nav a::before, nav a::after {
     content: "";
     position: absolute;
@@ -253,8 +273,9 @@ const dmg = "https://github.com/nickshatilo/snapper/releases/latest/download/Sna
   #tools { padding-block: clamp(48px, 6vw, 84px); border-top: 1px solid var(--line); }
   #tools h2, #tools > p { text-align: center; }
   #tools > p { margin-bottom: clamp(26px, 4vw, 48px); }
-  #features { text-align: center; padding-block: clamp(48px, 6vw, 84px); }
-  #features > p { margin-bottom: 30px; }
+  #features, #private { text-align: center; padding-block: clamp(48px, 6vw, 84px); }
+  #features > p, #private > p { margin-bottom: 30px; }
+  #private { border-top: 1px solid var(--line); }
   .workflow { display: grid; grid-template-columns: 41% 55%; gap: 4%; padding-block: 54px; }
   h2 { font-size: clamp(36px, 4vw, 52px); margin-bottom: 14px; line-height: 1.1; }
   .workflow p { max-width: 37ch; }
