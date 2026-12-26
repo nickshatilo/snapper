@@ -40,6 +40,27 @@ final class OverlayUtilityTests: XCTestCase {
         }
     }
 
+    func testFormatsKeepShadowsAndMatchTheirFileNames() throws {
+        let shadow = EditorFixTests.Bitmap(width: 64, height: 48)
+        shadow.context.setFillColor(CGColor(gray: 0, alpha: 0.25))
+        shadow.context.fill(CGRect(x: 32, y: 0, width: 32, height: 48))
+        for format in ImageFormat.allCases {
+            XCTAssertEqual(ImageFormat(pathExtension: format.fileExtension.uppercased()), format)
+            let data = try XCTUnwrap(ImageUtils.encodedData(shadow.image(), format: format, scale: 2))
+            let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
+            XCTAssertEqual(CGImageSourceGetType(source) as String?, format.contentType.identifier)
+            guard format != .jpeg else { continue }
+            let drawn = EditorFixTests.Bitmap(width: 64, height: 48)
+            drawn.context.draw(try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil)), in: CGRect(x: 0, y: 0, width: 64, height: 48))
+            XCTAssertEqual(drawn.pixel(x: 8, y: 24).a, 0, format.displayName)
+            XCTAssertEqual(Double(drawn.pixel(x: 56, y: 24).a), 64, accuracy: 3, format.displayName)
+            XCTAssertLessThan(drawn.pixel(x: 56, y: 24).r, 4, format.displayName)
+        }
+        XCTAssertEqual(ImageFormat(pathExtension: "jpg"), .jpeg)
+        XCTAssertEqual(ImageFormat(pathExtension: "tif"), .tiff)
+        XCTAssertEqual(ImageFormat(pathExtension: "gif"), .png)
+    }
+
     func testSaveWithoutScaleKeepsPointSizeEqualToPixelSize() throws {
         let image = try makeImage(width: 8, height: 6)
         let url = directory.appendingPathComponent("plain.png")

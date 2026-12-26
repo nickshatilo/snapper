@@ -4,6 +4,7 @@ setvbuf(stdout, nil, _IOLBF, 0)
 let journeys: [Journey] = [
     .areaCapture, .areaCaptureLive, .shortcuts,
     .automationLinks,
+    .formatHEIC,
 ]
 
 let arguments = Array(CommandLine.arguments.dropFirst())

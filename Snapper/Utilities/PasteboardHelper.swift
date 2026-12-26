@@ -17,7 +17,7 @@ enum PasteboardHelper {
             switch format {
             case .png: return png
             case .tiff: return tiff
-            case .jpeg: return nil
+            case .jpeg, .heic: return nil
             }
         }
     }

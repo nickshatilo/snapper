@@ -234,11 +234,11 @@ final class QuickAccessManager {
         // the save panel can open behind the frontmost app's windows.
         NSApp.activate(ignoringOtherApps: true)
         let panel = NSSavePanel()
-        panel.allowedContentTypes = [.png, .jpeg, .tiff]
+        panel.allowedContentTypes = ImageFormat.allCases.map(\.contentType)
         panel.nameFieldStringValue = capture.defaultSaveName
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
-        guard let file = Self.write(image, to: url, scale: capture.scale) else {
+        guard let file = Self.write(image, to: url, scale: capture.scale, quality: appState.jpegQuality) else {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "Save Failed"
@@ -256,6 +256,7 @@ final class QuickAccessManager {
         guard !isSavingAll else { return }
         isSavingAll = true
         let directory = appState.saveDirectory
+        let quality = appState.jpegQuality
         var failures = 0
         for (id, recordID) in captures.reversed().filter(\.isOnlyCopy).map({ ($0.id, $0.recordID) }) {
             // Its history copy may still be being written.
@@ -271,7 +272,7 @@ final class QuickAccessManager {
             pendingSaves[recordID] = PendingSave()
             let file = await Task.detached(priority: .userInitiated) { () -> SavedFile? in
                 guard let url = FileManager.default.reserveUniqueURL(for: proposedURL) else { return nil }
-                guard let file = Self.write(image, to: url, scale: capture.scale) else {
+                guard let file = Self.write(image, to: url, scale: capture.scale, quality: quality) else {
                     // Don't leave the empty placeholder behind.
                     try? FileManager.default.removeItem(at: url)
                     return nil
@@ -311,9 +312,9 @@ final class QuickAccessManager {
     }
 
     /// Returns nil if the file couldn't be written.
-    private static func write(_ image: CGImage, to url: URL, scale: CGFloat) -> SavedFile? {
-        let format = EditorExporter.format(forPathExtension: url.pathExtension)
-        guard ImageUtils.save(image, to: url, format: format, scale: scale) else { return nil }
+    private static func write(_ image: CGImage, to url: URL, scale: CGFloat, quality: Double) -> SavedFile? {
+        let format = ImageFormat(pathExtension: url.pathExtension)
+        guard ImageUtils.save(image, to: url, format: format, jpegQuality: quality, scale: scale) else { return nil }
         return SavedFile(url)
     }
 

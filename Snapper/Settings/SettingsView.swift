@@ -187,10 +187,10 @@ struct SettingsView: View {
                 .frame(width: 140)
             }
 
-            if appState.imageFormat.wrappedValue == .jpeg {
+            if appState.imageFormat.wrappedValue.hasQuality {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 12) {
-                        Text("JPEG Quality")
+                        Text("\(appState.imageFormat.wrappedValue.displayName) Quality")
                         Spacer()
                         Slider(value: appState.jpegQuality, in: 0.1...1.0)
                             .frame(width: 180)

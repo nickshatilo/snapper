@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import SwiftUI
+import UniformTypeIdentifiers
 
 @Observable
 final class AppState {
@@ -176,12 +177,36 @@ enum ImageFormat: String, CaseIterable {
     case png = "png"
     case jpeg = "jpeg"
     case tiff = "tiff"
+    case heic = "heic"
+
+    /// PNG for anything that isn't one of these.
+    init(pathExtension: String) {
+        switch pathExtension.lowercased() {
+        case "jpg", "jpeg": self = .jpeg
+        case "tif", "tiff": self = .tiff
+        case "heic": self = .heic
+        default: self = .png
+        }
+    }
 
     var displayName: String {
         switch self {
         case .png: return "PNG"
         case .jpeg: return "JPEG"
         case .tiff: return "TIFF"
+        case .heic: return "HEIC"
+        }
+    }
+
+    /// Whether the quality setting applies. JPEG and HEIC share one.
+    var hasQuality: Bool { self == .jpeg || self == .heic }
+
+    var contentType: UTType {
+        switch self {
+        case .png: return .png
+        case .jpeg: return .jpeg
+        case .tiff: return .tiff
+        case .heic: return .heic
         }
     }
 
