@@ -6,7 +6,7 @@ import Vision
 extension Stage {
     /// Drags out an area of the screen with the shortcut, and returns once
     /// Snapper has copied it, which is when it is ready for the next one.
-    func captureArea(_ area: CGRect) throws {
+    func captureAndCopyArea(_ area: CGRect) throws {
         let clipboard = NSPasteboard.general.changeCount
         let screen = NSScreen.screens[0].frame
         Input.press(kVK_ANSI_4, [.maskCommand, .maskShift])

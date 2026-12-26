@@ -32,7 +32,7 @@ extension Journey {
         try stage.openPage(page)
         let start = Date()
         for (index, area) in areas.enumerated() {
-            do { try stage.captureArea(area) } catch { throw Failure("Capture \(index + 1) of 25: \(error)") }
+            do { try stage.captureAndCopyArea(area) } catch { throw Failure("Capture \(index + 1) of 25: \(error)") }
         }
         stage.time("25 captures", Date().timeIntervalSince(start))
         try expect(stage.savedFiles.isEmpty, "Snapper saved files although Save to File is off")

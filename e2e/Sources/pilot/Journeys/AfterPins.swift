@@ -17,7 +17,7 @@ extension Journey {
 
         try snapper.start()
         try stage.openPage(page)
-        try stage.captureArea(area)
+        try stage.captureAndCopyArea(area)
         Input.move(to: try stage.newestThumbnail())
         try snapper.wait(for: "Pin", role: kAXButtonRole).click()
         try waitFor("the pin") { pin() != nil }

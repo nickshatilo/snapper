@@ -28,9 +28,9 @@ extension Journey {
         try snapper.start()
         try stage.openPage(page)
         try stage.openPage(note, text: ["Card \(secret.joined(separator: " "))"])
-        try stage.captureArea(area)
+        try stage.captureAndCopyArea(area)
         let original = try stage.nextSavedFile(after: [])
-        let before = Pixels(file: original)!
+        let before = try stage.pixels(of: original)
         try expect(before.width == Int(area.width) && before.height == Int(area.height), "The capture is \(before.width) × \(before.height) px")
         let untouched = before.wrongPixels(origin: captured, except: [secretBox])
         try expect(untouched == 0, "The capture has \(untouched) pixels wrong before any editing")
@@ -91,7 +91,7 @@ extension Journey {
 
         Input.press(kVK_ANSI_S, .maskCommand)
         let saved = try stage.nextSavedFile(after: [original])
-        let after = Pixels(file: saved)!
+        let after = try stage.pixels(of: saved)
         try expect(
             after.width == Int(crop.width) && after.height == Int(crop.height),
             "The saved file is \(after.width) × \(after.height) px, not the crop's \(Int(crop.width)) × \(Int(crop.height))"

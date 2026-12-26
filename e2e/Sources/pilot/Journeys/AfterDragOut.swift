@@ -24,7 +24,7 @@ extension Journey {
         try stage.snapper.start()
         try stage.openPage(page)
         // Snapper's previews are at most 300 px wide, so one of those is noticed.
-        try stage.captureArea(area)
+        try stage.captureAndCopyArea(area)
         if isSaved { _ = try stage.nextSavedFile(after: []) }
         _ = try stage.newestThumbnail()
         let saved = stage.savedFiles
