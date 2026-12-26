@@ -32,3 +32,7 @@ website/playwright-report/
 # Misc
 *.swp
 *~
+
+# End-to-end checks
+e2e/.build/
+e2e-results/

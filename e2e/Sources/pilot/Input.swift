@@ -1,0 +1,88 @@
+import Carbon.HIToolbox
+import CoreGraphics
+import Foundation
+
+/// The real mouse and keyboard, as every app sees them. Points count down from
+/// the top left of the main display.
+enum Input {
+    private static let source = CGEventSource(stateID: .hidSystemState)
+
+    static func press(_ key: Int, _ modifiers: CGEventFlags = []) {
+        let held: [(CGEventFlags, Int)] = [
+            (.maskControl, kVK_Control), (.maskAlternate, kVK_Option), (.maskShift, kVK_Shift), (.maskCommand, kVK_Command),
+        ].filter { modifiers.contains($0.0) }
+        var flags: CGEventFlags = []
+        for (flag, code) in held {
+            flags.insert(flag)
+            post(code, down: true, flags)
+        }
+        post(key, down: true, flags)
+        pause(0.03)
+        post(key, down: false, flags)
+        for (flag, code) in held.reversed() {
+            flags.remove(flag)
+            post(code, down: false, flags)
+        }
+    }
+
+    static func type(_ text: String) {
+        for character in text {
+            var units = Array(String(character).utf16)
+            for down in [true, false] {
+                let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down)
+                event?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: &units)
+                event?.post(tap: .cghidEventTap)
+            }
+            pause(0.02)
+        }
+    }
+
+    static func move(to point: CGPoint) { mouse(.mouseMoved, point) }
+
+    static func click(_ point: CGPoint, count: Int = 1) {
+        move(to: point)
+        pause(0.05)
+        for index in 1...count {
+            mouse(.leftMouseDown, point, clicks: index)
+            pause(0.03)
+            mouse(.leftMouseUp, point, clicks: index)
+            pause(0.05)
+        }
+    }
+
+    /// Drags in steps, as a hand does; `hold` waits before letting go, which
+    /// drops into other apps need. Returns when the button was released.
+    @discardableResult
+    static func drag(from start: CGPoint, to end: CGPoint, steps: Int = 20, hold: Double = 0.05) -> Date {
+        move(to: start)
+        pause(0.1)
+        mouse(.leftMouseDown, start)
+        pause(0.05)
+        for step in 1...steps {
+            let part = CGFloat(step) / CGFloat(steps)
+            // Whole points only: the last one has to be exactly `end`.
+            mouse(.leftMouseDragged, CGPoint(
+                x: (start.x + (end.x - start.x) * part).rounded(), y: (start.y + (end.y - start.y) * part).rounded()
+            ))
+            pause(0.012)
+        }
+        pause(hold)
+        mouse(.leftMouseUp, end)
+        return Date()
+    }
+
+    static func pause(_ seconds: Double) { usleep(useconds_t(seconds * 1_000_000)) }
+
+    private static func post(_ key: Int, down: Bool, _ flags: CGEventFlags) {
+        let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key), keyDown: down)
+        event?.flags = flags
+        event?.post(tap: .cghidEventTap)
+        pause(0.01)
+    }
+
+    private static func mouse(_ type: CGEventType, _ point: CGPoint, clicks: Int = 1) {
+        let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+        event?.setIntegerValueField(.mouseEventClickState, value: Int64(clicks))
+        event?.post(tap: .cghidEventTap)
+    }
+}
