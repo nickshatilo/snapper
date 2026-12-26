@@ -2,6 +2,7 @@ import AppKit
 
 setvbuf(stdout, nil, _IOLBF, 0)
 let journeys: [Journey] = [.areaCapture, .areaCaptureLive, .shortcuts]
+    + [.setupTryItNow]
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 switch arguments.first {
