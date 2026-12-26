@@ -28,7 +28,9 @@ jobs:
   # Never upload a signed Debug build. Other software could attach to it and
   # use the permissions people gave Snapper.
   candidate:
-    runs-on: macos-15
+    # Builds for both kinds of Mac wherever it runs. GitHub's Apple silicon Macs
+    # are often busy, and Intel journeys shouldn't wait for one.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - name: Import Apple signing certificate
