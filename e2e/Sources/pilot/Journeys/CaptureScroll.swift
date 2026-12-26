@@ -8,11 +8,10 @@ extension Journey {
         let page = CGRect(x: 60, y: visible.minY + 10, width: 800, height: visible.height - 20).integral
         try stage.snapper.start()
         try stage.openPage(page, text: [Page.listArgument])
-        try captureRows(stage, of: "The list")
+        try captureRows(stage, shown: waitForRows(stage, of: "the list"), of: "The list")
     }
 
     static let scrollSafari = Journey(name: "scroll-safari", title: "Capture a whole web page in Safari by scrolling") { stage in
-        // On GitHub's macOS 26 Macs Safari draws no page at all, not even plain text.
         let visible = stage.visibleScreen
         let page = try RowList.writeWebPage(in: stage.folder)
         try stage.snapper.start()
@@ -32,13 +31,36 @@ extension Journey {
         var origin = CGPoint(x: 60, y: visible.minY + 10), size = CGSize(width: 860, height: visible.height - 20)
         AXUIElementSetAttributeValue(window!, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &origin)!)
         AXUIElementSetAttributeValue(window!, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &size)!)
-        try captureRows(stage, of: "The web page")
+        let shown: CGRect
+        do {
+            shown = try waitForRows(stage, of: "the web page")
+        } catch {
+            // On GitHub's macOS 26 Macs Safari draws no page at all, not even
+            // plain text. An error or half a page still fails.
+            guard isBlank(CGRect(origin: origin, size: size), stage) else { throw error }
+            return stage.note("NOT CHECKED: Safari draws nothing on this Mac")
+        }
+        try captureRows(stage, shown: shown, of: "The web page")
     }
+
+    /// Whether Safari's window has one plain colour where its page should be.
+    private static func isBlank(_ window: CGRect, _ stage: Stage) -> Bool {
+        // Clear of the toolbar, which fades into the page, and the scroll bar.
+        let scale = CGFloat(stage.scale)
+        let page = CGRect(x: window.minX + 40, y: window.minY + 160, width: window.width - 80, height: window.height - 200)
+        guard let picture = Pixels(
+            file: beforePicture(stage),
+            crop: CGRect(x: page.minX * scale, y: page.minY * scale, width: page.width * scale, height: page.height * scale)
+        ) else { return false }
+        let first = picture.rgba(x: 0, y: 0)
+        return (0..<picture.height).allSatisfy { y in (0..<picture.width).allSatisfy { picture.rgba(x: $0, y: y) == first } }
+    }
+
+    private static func beforePicture(_ stage: Stage) -> URL { stage.folder.appendingPathComponent("before.png") }
 
     /// Drags over the rows on screen, lets Snapper scroll to the end, and
     /// checks the picture against the whole page.
-    private static func captureRows(_ stage: Stage, of what: String) throws {
-        let shown = try waitForRows(stage, of: what.lowercased())
+    private static func captureRows(_ stage: Stage, shown: CGRect, of what: String) throws {
         stage.note("Rows are on screen at \(shown)")
         // Clear of the scroll bar and of rounded window corners.
         let area = CGRect(x: shown.minX + 20, y: shown.minY + 8, width: 700, height: shown.height - 24)
@@ -65,7 +87,7 @@ extension Journey {
 
     /// Finds the page's first rows on the screen, once they have stopped moving.
     private static func waitForRows(_ stage: Stage, of what: String) throws -> CGRect {
-        let picture = stage.folder.appendingPathComponent("before.png")
+        let picture = beforePicture(stage)
         var last: CGRect?, found: CGRect?
         try waitFor("\(what) to be drawn, before using Snapper", timeout: 30) {
             guard (try? Shell.run("/usr/sbin/screencapture", ["-x", picture.path])) != nil,
