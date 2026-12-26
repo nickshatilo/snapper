@@ -145,8 +145,11 @@ extension Journey {
         try choose("Lock")
         Input.move(to: try grip())
         try Hand.holdingCommand {
-            // The hint may still be on the pin; it lets clicks through too.
-            try snapper.wait(for: "Unlock", role: kAXButtonRole).click()
+            // Once it shows, in the corner. An image view hides what is in it
+            // from Accessibility; VoiceOver has an Unlock action instead.
+            Input.pause(0.3)
+            guard let frame = pin()?.frame else { throw Failure("The pin is gone") }
+            Hand.click(CGPoint(x: frame.maxX - 22, y: frame.minY + 22), .maskCommand)
         }
         Input.pause(0.3)
         try expectNoClickBelow("a pin unlocked with its lock button")
@@ -190,10 +193,16 @@ private enum Hand {
         post(.leftMouseUp, CGPoint(x: start.x + distance.dx, y: start.y + distance.dy), .maskCommand)
     }
 
-    static func clickAtOnce(_ point: CGPoint) {
-        post(.leftMouseDown, point, [])
+    static func clickAtOnce(_ point: CGPoint, _ flags: CGEventFlags = []) {
+        post(.leftMouseDown, point, flags)
         Input.pause(0.03)
-        post(.leftMouseUp, point, [])
+        post(.leftMouseUp, point, flags)
+    }
+
+    static func click(_ point: CGPoint, _ flags: CGEventFlags) {
+        post(.mouseMoved, point, flags)
+        Input.pause(0.1)
+        clickAtOnce(point, flags)
     }
 
     static func rightClick(_ point: CGPoint, _ flags: CGEventFlags) {
