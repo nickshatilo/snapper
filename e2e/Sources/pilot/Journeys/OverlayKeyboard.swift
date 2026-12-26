@@ -49,6 +49,13 @@ extension Journey {
         try expect(Date().timeIntervalSince(left) > 4, "It closed as soon as the keyboard left")
         stage.note("Escape gave the keyboard back, and the thumbnail closed later")
 
+        try capture()
+        Input.pause(0.5)
+        try goToThumbnail()
+        Input.press(kVK_Return)
+        _ = try snapper.wait(for: "Annotation Editor", role: kAXWindowRole)
+        stage.note("Return opened the editor")
+
         // “Keyboard navigation” in System Settings, which Tab needs to stop at
         // buttons. macOS reads it for all apps only, when an app starts.
         try expect(snapper.quit(), "Snapper didn't quit")
