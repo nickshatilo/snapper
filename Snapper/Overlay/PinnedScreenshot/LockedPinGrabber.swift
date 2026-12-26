@@ -2,10 +2,14 @@ import AppKit
 
 /// Makes a locked pin grabbable while Command is held over it.
 ///
-/// Nothing runs unless a pin is locked. Then macOS only reports modifier keys,
-/// which it does with the Accessibility permission Snapper's shortcuts use.
-/// Without it, their state is looked up ten times a second, which needs none.
+/// Nothing runs unless a pin is locked. Then every mouse movement says whether
+/// Command is held, which needs no permission, so the answer is there before a
+/// button goes down. A mouse at rest says nothing: macOS reports modifier keys
+/// if Snapper has Accessibility, and otherwise their state is looked up, but
+/// only while the mouse is on a locked pin.
 final class LockedPinGrabber {
+    private static let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseUp, .rightMouseUp, .flagsChanged]
+
     private let pins: () -> [PinnedScreenshotPanel]
     private var monitors: [Any] = []
     private var timer: Timer?
@@ -20,55 +24,59 @@ final class LockedPinGrabber {
     /// Call when a pin is added, closed, locked or unlocked.
     func update() {
         guard pins().contains(where: \.isLocked) else { return stop() }
-        guard monitors.isEmpty, timer == nil else { return }
-        guard PermissionChecker.isAccessibilityGranted() else { return poll(every: 0.1) }
-        monitors = [
-            NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] _ in self?.check() },
-            NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-                self?.check()
-                return event
-            },
-        ].compactMap { $0 }
+        if monitors.isEmpty {
+            monitors = [
+                NSEvent.addGlobalMonitorForEvents(matching: Self.events) { [weak self] _ in self?.check() },
+                NSEvent.addLocalMonitorForEvents(matching: Self.events) { [weak self] event in
+                    self?.check()
+                    return event
+                },
+            ].compactMap { $0 }
+        }
+        check()
     }
 
     private func stop() {
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []
-        timer?.invalidate()
-        timer = nil
+        stopTimer()
         heldSince = nil
-    }
-
-    private func poll(every interval: TimeInterval) {
-        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in self?.check() }
-        timer.tolerance = interval / 4
-        // Also while a pin is dragged or its menu is open.
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
     }
 
     private func check() {
         let isHeld = NSEvent.modifierFlags.contains(.command)
+        let mouse = NSEvent.mouseLocation
+        let locked = pins().filter(\.isLocked)
         // A drag keeps the pin it started on, and one from another app
         // doesn't get caught by a pin on its way.
         if NSEvent.pressedMouseButtons == 0 {
             heldSince = isHeld ? heldSince ?? Date() : nil
             // Not for the moment that ⌘C takes.
             let showsLock = heldSince.map { Date().timeIntervalSince($0) > 0.2 } ?? false
-            let mouse = NSEvent.mouseLocation
-            for pin in pins() where pin.isLocked {
+            for pin in locked {
                 pin.isGrabbed = isHeld && pin.frame.contains(mouse)
                 pin.showsLock = pin.isGrabbed && showsLock
             }
         }
-        // The mouse can reach a pin after Command was pressed, and the
-        // release can go unreported, so look for both until it is over.
-        guard !monitors.isEmpty else { return }
-        if !isHeld, heldSince == nil {
-            timer?.invalidate()
-            timer = nil
-        } else if timer == nil {
-            poll(every: 0.05)
-        }
+        // A grabbed pin gets the mouse itself, and the release of Command can
+        // go unreported, so look until it is over.
+        let isUnsure = isHeld || heldSince != nil
+            || locked.contains { $0.frame.contains(mouse) } && !PermissionChecker.isAccessibilityGranted()
+        isUnsure ? startTimer() : stopTimer()
+    }
+
+    private func startTimer() {
+        guard timer == nil else { return }
+        // Quicker than letting go of a key and clicking.
+        let timer = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in self?.check() }
+        timer.tolerance = 0.005
+        // Also while a pin is dragged or its menu is open.
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    private func stopTimer() {
+        timer?.invalidate()
+        timer = nil
     }
 }

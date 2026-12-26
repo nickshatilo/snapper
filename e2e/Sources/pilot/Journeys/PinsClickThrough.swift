@@ -95,7 +95,44 @@ extension Journey {
         try expectClickBelow("after ⌘ was released")
         stage.note("⌘ grabbed the pin, and letting go released it")
 
+        /// As quick as a person can be, and without moving the mouse between
+        /// the key and the button.
+        func expectQuickGrabAndRelease(_ how: String) throws {
+            guard let from = pin()?.frame else { throw Failure("The pin is gone") }
+            let point = try grip()
+            Input.move(to: point)
+            Input.pause(0.3)
+            let before = reached().clicks
+            Hand.command(down: true)
+            Input.pause(0.05)
+            Hand.dragAtOnce(from: point, by: CGVector(dx: -40, dy: -20))
+            Input.pause(0.05)
+            Hand.command(down: false)
+            Input.pause(0.05)
+            Hand.clickAtOnce(CGPoint(x: point.x - 40, y: point.y - 20))
+            try waitFor("a click right after ⌘ was released to reach the app below \(how)", timeout: 3) { reached().clicks > before }
+            Input.pause(0.3)
+            try expect(reached().clicks == before + 1, "A quick ⌘-drag reached the app below \(how)")
+            guard let now = pin()?.frame, abs(now.minX - from.minX + 40) <= 3, abs(now.minY - from.minY + 20) <= 3 else {
+                throw Failure("A quick ⌘-drag didn't move the pin \(how): from \(from.origin) to \(pin().map { "\($0.frame.origin)" } ?? "nowhere")")
+            }
+            stage.note("A quick ⌘-drag and a click right after it went to the right places \(how)")
+        }
+        try expectQuickGrabAndRelease("with Accessibility")
+
         try expect(snapper.quit(), "Snapper didn't quit")
+        if Permission.canChange {
+            let keys: [Permission] = [.accessibility, .readKeys, .postKeys]
+            defer { try? Permission.allow(keys, true) }
+            try Permission.allow(keys, false)
+            try snapper.start()
+            try waitFor("the pin to return", timeout: 10) { pin() != nil }
+            try expectClickBelow("a pin that came back locked, without Accessibility")
+            try expectQuickGrabAndRelease("without Accessibility")
+            try expect(snapper.quit(), "Snapper didn't quit")
+        } else {
+            stage.note("⌘ without Accessibility is NOT checked: it can only be taken away on GitHub's Macs")
+        }
         try snapper.start()
         try waitFor("the pin to return", timeout: 10) { pin() != nil }
         try expectClickBelow("a pin that came back locked")
@@ -126,27 +163,53 @@ private enum Hand {
     private static let source = CGEventSource(stateID: .hidSystemState)
 
     static func holdingCommand(_ action: () throws -> Void) rethrows {
-        func post(down: Bool) {
-            let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Command), keyDown: down)
-            event?.flags = down ? .maskCommand : []
-            event?.post(tap: .cghidEventTap)
+        command(down: true)
+        Input.pause(0.3)
+        defer {
+            command(down: false)
             Input.pause(0.3)
         }
-        post(down: true)
-        defer { post(down: false) }
         try action()
+    }
+
+    static func command(down: Bool) {
+        let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Command), keyDown: down)
+        event?.flags = down ? .maskCommand : []
+        event?.post(tap: .cghidEventTap)
+    }
+
+    /// The mouse is already there, so the first thing apps hear is the button.
+    static func dragAtOnce(from start: CGPoint, by distance: CGVector) {
+        post(.leftMouseDown, start, .maskCommand)
+        for step in 1...10 {
+            Input.pause(0.012)
+            let part = CGFloat(step) / 10
+            post(.leftMouseDragged, CGPoint(x: (start.x + distance.dx * part).rounded(), y: (start.y + distance.dy * part).rounded()), .maskCommand)
+        }
+        Input.pause(0.03)
+        post(.leftMouseUp, CGPoint(x: start.x + distance.dx, y: start.y + distance.dy), .maskCommand)
+    }
+
+    static func clickAtOnce(_ point: CGPoint) {
+        post(.leftMouseDown, point, [])
+        Input.pause(0.03)
+        post(.leftMouseUp, point, [])
     }
 
     static func rightClick(_ point: CGPoint, _ flags: CGEventFlags) {
         Input.move(to: point)
-        // Snapper looks for ⌘ over a pin every 50 ms.
-        Input.pause(0.3)
+        Input.pause(0.1)
         for type in [CGEventType.rightMouseDown, .rightMouseUp] {
-            let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .right)
-            event?.flags = flags
-            event?.post(tap: .cghidEventTap)
+            post(type, point, flags, button: .right)
             Input.pause(0.03)
         }
+    }
+
+    private static func post(_ type: CGEventType, _ point: CGPoint, _ flags: CGEventFlags, button: CGMouseButton = .left) {
+        let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button)
+        if button == .left { event?.setIntegerValueField(.mouseEventClickState, value: 1) }
+        event?.flags = flags
+        event?.post(tap: .cghidEventTap)
     }
 
     /// Below zero shows what is further down.
