@@ -36,7 +36,10 @@ struct AnnotationEditorView: View {
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .overlayPreferenceValue(ToolGroupAnchors.self) { groupMenu($0) }
-        .onChange(of: toolManager.currentTool) { canvasState.openGroup = nil }
+        .onChange(of: toolManager.currentTool) { _, tool in
+            canvasState.openGroup = nil
+            ToolGroup.remember(tool, in: styleDefaults)
+        }
         .onChange(of: canvasState.controlsHidden) { canvasState.openGroup = nil }
         .onChange(of: canvasState.showCommands) { canvasState.openGroup = nil }
         .overlay {
