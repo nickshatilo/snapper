@@ -58,7 +58,10 @@ struct Pixels {
     }
 
     init?(file: URL) {
-        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+        // Read at once: a source made from a path reads it bit by bit, and the
+        // file can be replaced meanwhile.
+        guard let data = try? Data(contentsOf: file),
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
         self.init(image)
     }

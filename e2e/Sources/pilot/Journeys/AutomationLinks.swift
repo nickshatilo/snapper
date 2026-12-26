@@ -54,7 +54,7 @@ extension Journey {
         Input.drag(from: area.origin, to: CGPoint(x: area.maxX, y: area.maxY))
         let first = try stage.nextSavedFile(after: [])
         let origin = CGPoint(x: area.minX - page.minX, y: area.minY - page.minY)
-        try stage.expectPage(Pixels(file: first)!, at: origin, size: area.size, what: "The area")
+        try stage.expectPage(stage.pixels(of: first), at: origin, size: area.size, what: "The area")
         try waitUntilOver()
         stage.note("A link started Snapper, captured an area and gave the keyboard back")
 
@@ -92,7 +92,7 @@ extension Journey {
         try open("snapper://capture/window")
         try waitForSelector("snapper://capture/window")
         Input.click(CGPoint(x: 300, y: 300))
-        try stage.expectPage(Pixels(file: try stage.nextSavedFile(after: earlier))!, at: .zero, size: page.size, what: "The window")
+        try stage.expectPage(stage.pixels(of: stage.nextSavedFile(after: earlier)), at: .zero, size: page.size, what: "The window")
         try waitUntilOver()
 
         waitForNextLink()

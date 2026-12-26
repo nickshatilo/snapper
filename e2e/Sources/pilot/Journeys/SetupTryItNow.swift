@@ -49,7 +49,7 @@ extension Journey {
         func expectCapture(after earlier: [URL], _ what: String) throws {
             let file = try stage.nextSavedFile(after: earlier)
             let origin = CGPoint(x: area.minX - page.minX, y: area.minY - page.minY)
-            try stage.expectPage(Pixels(file: file)!, at: origin, size: area.size, what: what)
+            try stage.expectPage(stage.pixels(of: file), at: origin, size: area.size, what: what)
         }
 
         if Permission.canChange {

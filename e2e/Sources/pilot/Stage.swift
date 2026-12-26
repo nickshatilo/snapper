@@ -88,6 +88,16 @@ final class Stage {
         return file!
     }
 
+    /// The picture in a file, which may only just have been written.
+    func pixels(of file: URL) throws -> Pixels {
+        var pixels: Pixels?
+        try waitFor("“\(file.lastPathComponent)” to be a readable picture") {
+            pixels = Pixels(file: file)
+            return pixels != nil
+        }
+        return pixels!
+    }
+
     /// Fails unless the image is exactly the page at `origin`.
     func expectPage(_ pixels: Pixels, at origin: CGPoint, size: CGSize, what: String) throws {
         let expected = CGSize(width: size.width * CGFloat(scale), height: size.height * CGFloat(scale))

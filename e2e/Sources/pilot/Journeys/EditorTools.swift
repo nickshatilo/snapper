@@ -60,7 +60,7 @@ extension Journey {
         Input.pause(0.3)
         let earlier = stage.savedFiles
         Input.press(kVK_ANSI_S, .maskCommand)
-        let drawing = Pixels(file: try stage.nextSavedFile(after: earlier))!
+        let drawing = try stage.pixels(of: stage.nextSavedFile(after: earlier))
         let shown = min(1, (window.width - 24) / CGFloat(drawing.width), (window.height - 108 - 24) / CGFloat(drawing.height))
         func isMarked(_ x: CGFloat, _ y: CGFloat) -> Bool {
             let column = drawing.width / 2 + Int(x / shown), row = drawing.height / 2 + Int(y / shown)

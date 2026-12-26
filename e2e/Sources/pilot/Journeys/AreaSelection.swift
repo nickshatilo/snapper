@@ -30,7 +30,7 @@ extension Stage {
     func expectCapture(of area: CGRect, after earlier: [URL], what: String) throws {
         let file = try nextSavedFile(after: earlier)
         let origin = CGPoint(x: area.minX - Self.page.minX, y: area.minY - Self.page.minY)
-        try expectPage(Pixels(file: file)!, at: origin, size: area.size, what: what)
+        try expectPage(pixels(of: file), at: origin, size: area.size, what: what)
         try waitFor("the area selector to close") { !self.selectorIsOpen }
     }
 

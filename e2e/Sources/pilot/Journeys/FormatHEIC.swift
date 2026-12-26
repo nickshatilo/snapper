@@ -32,7 +32,7 @@ extension Journey {
         /// Compression blends colours where two cells meet, so ask their middles.
         func expectArea(_ file: URL) throws {
             try expectHEIC(file)
-            let pixels = Pixels(file: file)!, cell = Pattern.cell * stage.scale
+            let pixels = try stage.pixels(of: file), cell = Pattern.cell * stage.scale
             let size = CGSize(width: pixels.width, height: pixels.height)
             try expect(size == CGSize(width: area.width * CGFloat(stage.scale), height: area.height * CGFloat(stage.scale)), "The picture is \(size)")
             var wrong = 0
@@ -68,7 +68,7 @@ extension Journey {
         Input.click(CGPoint(x: 300, y: 300))
         let window = try stage.nextSavedFile(after: earlier)
         try expectHEIC(window)
-        let picture = Pixels(file: window)!
+        let picture = try stage.pixels(of: window)
         var soft = 0, bright = 0, solid = 0
         for y in 0..<picture.height {
             for x in 0..<picture.width {

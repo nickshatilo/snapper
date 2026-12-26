@@ -61,7 +61,7 @@ private extension Stage {
     /// Fails unless the next capture, of `area` of the screen, shows the page
     /// with a cursor at `point` and nothing else over it.
     func expectCursor(at point: CGPoint, in area: CGRect, after earlier: [URL], what: String) throws {
-        let pixels = Pixels(file: try nextSavedFile(after: earlier))!
+        let pixels = try pixels(of: nextSavedFile(after: earlier))
         try expect(
             pixels.width == Int(area.width) * scale && pixels.height == Int(area.height) * scale,
             "\(what) is \(pixels.width) × \(pixels.height) px"
