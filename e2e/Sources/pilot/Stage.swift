@@ -26,7 +26,10 @@ final class Stage {
         try FileManager.default.createDirectory(at: captures, withIntermediateDirectories: true)
     }
 
-    var settings: [String: Any] { ["hasLaunchedBefore": true, "saveDirectory": captures.path] }
+    /// The updater's question on the second launch would cover other journeys.
+    var settings: [String: Any] {
+        ["hasLaunchedBefore": true, "saveDirectory": captures.path, "SUEnableAutomaticChecks": false]
+    }
     var scale: Int { Int(NSScreen.screens[0].backingScaleFactor) }
 
     func note(_ line: String) {
