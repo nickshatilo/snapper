@@ -2,7 +2,16 @@ import AppKit
 import Carbon.HIToolbox
 
 extension Journey {
-    static let areaCapture = Journey(name: "area-capture", title: "Press the shortcut and drag an area") { stage in
+    static let areaCapture = Journey(
+        name: "area-capture", title: "Press the shortcut and drag an area", run: captureArea
+    )
+    /// With freezing off the picture is taken after the drag, by other code.
+    static let areaCaptureLive = Journey(
+        name: "area-capture-live", title: "Drag an area without freezing the screen",
+        settings: ["freezeScreen": false], run: captureArea
+    )
+
+    private static func captureArea(_ stage: Stage) throws {
         let page = CGRect(x: 100, y: 100, width: 800, height: 560)
         let area = CGRect(x: 163, y: 187, width: 421, height: 303)
         try stage.snapper.start()
