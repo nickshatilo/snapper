@@ -105,7 +105,7 @@ final class CapturePipelineTests: XCTestCase {
         let keep = UUID()
         let remove: Set<UUID> = [UUID(), UUID()]
         for id in remove.union([keep]) {
-            manager.saveCapture(result: result, savedURL: nil, thumbnailURL: nil, recordID: id)
+            manager.saveCapture(result: result, recordID: id)
         }
         let inserted = expectation(description: "History inserted")
         DispatchQueue.main.async { inserted.fulfill() }

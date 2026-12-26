@@ -4,8 +4,11 @@ import SwiftData
 
 final class HistoryManager {
     let modelContainer: ModelContainer
+    /// The store's folder, which also holds the files kept for its records.
+    private let directory: URL
 
     init(storeURL: URL = Constants.App.historyDirectory.appendingPathComponent("History.store")) {
+        directory = storeURL.deletingLastPathComponent()
         let schema = Schema([CaptureRecord.self])
         do {
             modelContainer = try ModelContainer(for: schema, configurations: [ModelConfiguration(url: storeURL)])
@@ -124,28 +127,13 @@ final class HistoryManager {
         return true
     }
 
-    func saveCapture(
-        result: CaptureResult,
-        savedURL: URL?,
-        thumbnailURL: URL?,
-        recordID: UUID = UUID(),
-        fileSize: Int? = nil
-    ) {
-        let resolvedFileSize: Int
-        if let fileSize {
-            resolvedFileSize = max(0, fileSize)
-        } else {
-            resolvedFileSize = savedURL.flatMap { url in
-                (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-            } ?? 0
-        }
-
+    /// Adds a capture that was just taken. Its files are still being written;
+    /// `captureSaved` fills them in.
+    func saveCapture(result: CaptureResult, recordID: UUID = UUID()) {
         let captureType = result.mode.rawValue
         let timestamp = result.timestamp
         let width = result.width
         let height = result.height
-        let filePath = savedURL?.path ?? ""
-        let thumbPath = thumbnailURL?.path
         let appName = result.applicationName
 
         DispatchQueue.main.async { [modelContainer] in
@@ -155,15 +143,31 @@ final class HistoryManager {
                 captureType: captureType,
                 width: width,
                 height: height,
-                filePath: filePath,
-                thumbnailPath: thumbPath,
-                fileSize: resolvedFileSize,
+                filePath: "",
                 applicationName: appName
             )
             modelContainer.mainContext.insert(record)
             try? modelContainer.mainContext.save()
             NotificationCenter.default.post(name: .historyDidChange, object: nil)
         }
+    }
+
+    /// Points a record at the files written for it. Applied at once, so a
+    /// quit that waits for saves also waits for this.
+    @MainActor
+    func captureSaved(_ info: CaptureSavedInfo) {
+        guard let record = Self.fetchRecord(info.recordID, in: modelContainer) else {
+            // Removed from history while its thumbnail was being written.
+            if let thumbnailURL = info.thumbnailURL { Self.removeThumbnail(at: thumbnailURL) }
+            return
+        }
+        record.thumbnailPath = info.thumbnailURL?.path
+        if let savedURL = info.savedURL {
+            record.filePath = savedURL.path
+            record.fileSize = max(0, info.fileSize)
+        }
+        try? modelContainer.mainContext.save()
+        NotificationCenter.default.post(name: .historyDidChange, object: nil)
     }
 
     /// One OCR at a time, so a burst of captures doesn't run several Vision
@@ -177,7 +181,7 @@ final class HistoryManager {
 
     /// Recognizes text in a saved capture and stores it on the record so
     /// history search can match on screenshot text. Call off the main thread,
-    /// after `saveCapture` (whose main-queue insert then precedes the lookup).
+    /// after `captureSaved`.
     /// Retain only the size needed for recognition while the job waits.
     func indexText(in image: CGImage, for recordID: UUID) {
         let ocrImage = Self.downscaledForOCR(image)
@@ -247,10 +251,12 @@ final class HistoryManager {
         return try? modelContainer.mainContext.fetch(descriptor).first
     }
 
-    private static let thumbnailDirectory = Constants.App.historyDirectory.appendingPathComponent("thumbnails")
+    private static func thumbnailDirectory(in directory: URL) -> URL {
+        directory.appendingPathComponent("thumbnails")
+    }
 
-    static func saveThumbnail(_ image: CGImage, for recordID: UUID) -> URL? {
-        let url = thumbnailDirectory.appendingPathComponent("\(recordID.uuidString).png")
+    static func saveThumbnail(_ image: CGImage, for recordID: UUID, in directory: URL) -> URL? {
+        let url = thumbnailDirectory(in: directory).appendingPathComponent("\(recordID.uuidString).png")
 
         try? FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(),
@@ -313,14 +319,15 @@ final class HistoryManager {
     }
 
     private func delete(matching predicate: Predicate<CaptureRecord>?) {
-        DispatchQueue.main.async { [modelContainer] in
+        DispatchQueue.main.async { [modelContainer, directory] in
             let descriptor = FetchDescriptor<CaptureRecord>(predicate: predicate)
             guard let records = try? modelContainer.mainContext.fetch(descriptor), !records.isEmpty else { return }
 
             // A failed store write must not leave the surviving records with
             // missing thumbnails. Read the paths before SwiftData invalidates
             // the deleted objects, and only remove files after a successful save.
-            let thumbnails = records.compactMap { Self.managedThumbnail(for: $0, in: Self.thumbnailDirectory) }
+            let thumbnailDirectory = Self.thumbnailDirectory(in: directory)
+            let thumbnails = records.compactMap { Self.managedThumbnail(for: $0, in: thumbnailDirectory) }
             let context = modelContainer.mainContext
             for record in records { context.delete(record) }
             do {

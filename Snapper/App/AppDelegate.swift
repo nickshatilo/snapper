@@ -98,7 +98,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        AnnotationEditorWindow.closeAllForTermination() ? .terminateNow : .terminateCancel
+        guard AnnotationEditorWindow.closeAllForTermination() else { return .terminateCancel }
+        // A capture taken just before quitting may still be being saved.
+        let isWaiting = captureCoordinator?.waitForSaves { sender.reply(toApplicationShouldTerminate: true) }
+        return isWaiting == true ? .terminateLater : .terminateNow
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -226,19 +229,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                   let historyManager = self?.historyManager else { return }
 
             // Enqueue the insert before Quick Access can save or delete this
-            // record. The capture worker has already written its thumbnail.
-            historyManager.saveCapture(
-                result: info.result,
-                savedURL: info.savedURL,
-                thumbnailURL: info.thumbnailURL,
-                recordID: info.recordID,
-                fileSize: info.fileSize
-            )
-            DispatchQueue.global(qos: .utility).async {
-                historyManager.indexText(in: info.result.image, for: info.recordID)
-            }
+            // record, and before its files are written.
+            historyManager.saveCapture(result: info.result, recordID: info.recordID)
         }
         observerTokens.append(captureCompletedToken)
+
+        let captureSavedToken = NotificationCenter.default.addObserver(
+            forName: .captureSaved,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let info = notification.object as? CaptureSavedInfo,
+                  let historyManager = self?.historyManager else { return }
+            MainActor.assumeIsolated { historyManager.captureSaved(info) }
+            DispatchQueue.global(qos: .utility).async {
+                historyManager.indexText(in: info.image, for: info.recordID)
+            }
+        }
+        observerTokens.append(captureSavedToken)
 
         let deleteHistoryRecordToken = NotificationCenter.default.addObserver(
             forName: .deleteHistoryRecord,

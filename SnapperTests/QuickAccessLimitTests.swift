@@ -168,6 +168,64 @@ final class QuickAccessLimitTests: XCTestCase {
         XCTAssertEqual(manager.unsavedNoticeCount, 0)
     }
 
+    // MARK: - While the file is still being written
+
+    private func addSaving() -> QuickAccessCapture {
+        manager.addCapture(CaptureCompletedInfo(
+            recordID: UUID(),
+            result: CaptureResult(
+                image: image, mode: .area, timestamp: timestamp, sourceRect: .zero,
+                windowName: nil, applicationName: nil, scale: 2
+            ),
+            thumbnail: nil,
+            isSaving: true
+        ))
+        return manager.captures[0]
+    }
+
+    func testOpeningACaptureBeforeItsSaveEndsRemovesItOnlyOnceItHasAFile() throws {
+        let failing = addSaving(), saving = addSaving()
+        XCTAssertTrue(saving.resolvedImage() === image, "usable before there is a file")
+        manager.openInEditor(failing)
+        manager.openInEditor(saving)
+        XCTAssertEqual(manager.captures.map(\.id), [saving.id, failing.id])
+
+        finishSave(saving.recordID, savedURL: try writeFile("saved.png"))
+        finishSave(failing.recordID, savedURL: nil)
+
+        // The one that couldn't be saved is still here, as an unsaved capture.
+        XCTAssertEqual(manager.captures.map(\.id), [failing.id])
+        XCTAssertTrue(manager.captures[0].isOnlyCopy)
+        XCTAssertFalse(manager.captures[0].hasFile)
+    }
+
+    func testDiscardingACaptureBeforeItsSaveEndsWaitsToDeleteItsRecord() {
+        var deleted: [UUID] = []
+        let token = NotificationCenter.default.addObserver(forName: .deleteHistoryRecord, object: nil, queue: nil) {
+            if let id = $0.object as? UUID { deleted.append(id) }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+        let capture = addSaving()
+
+        manager.discard(capture)
+        XCTAssertTrue(manager.captures.isEmpty)
+        XCTAssertTrue(deleted.isEmpty, "its file isn't there to trash yet")
+
+        finishSave(capture.recordID, savedURL: directory.appendingPathComponent("already gone.png"))
+        XCTAssertEqual(deleted, [capture.recordID])
+    }
+
+    func testCaptureStillBeingSavedIsNeitherTrimmedNorCalledUnsaved() throws {
+        let saving = addSaving()
+        for _ in 0..<20 { _ = try addSaved() }
+        XCTAssertEqual(manager.captures.count, 20)
+        XCTAssertEqual(manager.captures.last?.id, saving.id)
+        XCTAssertEqual(manager.unsavedNoticeCount, 0)
+
+        finishSave(saving.recordID, savedURL: try writeFile("saved.png"))
+        XCTAssertNil(manager.captures.last?.inMemoryImage, "the file has it now")
+    }
+
     // MARK: - Helpers
 
     private let timestamp = Date(timeIntervalSince1970: 1_700_000_000)
@@ -179,18 +237,25 @@ final class QuickAccessLimitTests: XCTestCase {
     private func addSaved() throws -> UUID { add(savedURL: try writeFile("\(UUID()).png")) }
 
     private func add(savedURL: URL?) -> UUID {
+        let recordID = UUID()
         manager.addCapture(CaptureCompletedInfo(
-            recordID: UUID(),
+            recordID: recordID,
             result: CaptureResult(
                 image: image, mode: .area, timestamp: timestamp, sourceRect: .zero,
                 windowName: nil, applicationName: nil, scale: 2
             ),
-            savedURL: savedURL,
-            fileSize: 0,
             thumbnail: nil,
-            thumbnailURL: nil
+            isSaving: savedURL != nil
         ))
-        return manager.captures[0].id
+        let id = manager.captures[0].id
+        if savedURL != nil { finishSave(recordID, savedURL: savedURL) }
+        return id
+    }
+
+    private func finishSave(_ recordID: UUID, savedURL: URL?) {
+        manager.finishSave(CaptureSavedInfo(
+            recordID: recordID, image: image, savedURL: savedURL, fileSize: 5, thumbnailURL: nil
+        ))
     }
 
     private func writeFile(_ name: String) throws -> URL {

@@ -19,10 +19,21 @@ final class CaptureCoordinator {
     private var areaSelectorController: AreaSelectorWindowController?
     private var windowSelectorController: WindowSelectorController?
     private var observerTokens: [NSObjectProtocol] = []
+    private let pasteboard: NSPasteboard
+    private let historyDirectory: URL
+    private var unfinishedSaves = 0
+    private var savesCompletion: (() -> Void)?
 
-    init(appState: AppState, notificationCenter: NotificationCenter = .default) {
+    init(
+        appState: AppState,
+        notificationCenter: NotificationCenter = .default,
+        pasteboard: NSPasteboard = .general,
+        historyDirectory: URL = Constants.App.historyDirectory
+    ) {
         self.appState = appState
         self.notificationCenter = notificationCenter
+        self.pasteboard = pasteboard
+        self.historyDirectory = historyDirectory
         observeCaptureTriggers()
     }
 
@@ -224,18 +235,38 @@ final class CaptureCoordinator {
         scrollCaptureCoordinator.start(options: options)
     }
 
+    /// Shows the capture first, then copies and saves it behind the thumbnail.
+    /// Returns once the clipboard is ready.
     @MainActor
     func finishCapture(result: CaptureResult, options: CaptureOptions) async {
+        // Read before the first suspension: anything copied from here on,
+        // including from the thumbnail itself, is newer than this capture.
+        let changeCount = pasteboard.changeCount
+        unfinishedSaves += 1
+
+        let recordID = UUID()
+        let thumbnail = await Task.detached(priority: .userInitiated) {
+            ImageUtils.generateThumbnail(result.image)
+        }.value
+        notificationCenter.post(
+            name: .captureCompleted,
+            object: CaptureCompletedInfo(
+                recordID: recordID,
+                result: result,
+                thumbnail: thumbnail,
+                isSaving: options.saveToFile
+            )
+        )
+
         // Keep the reservation until the clipboard is ready, so a slow
         // encode cannot finish after a subsequent capture and replace it.
         var exportData: Data?
         if options.copyToClipboard {
-            let changeCount = NSPasteboard.general.changeCount
             let encoded = await Task.detached(priority: .userInitiated) {
                 PasteboardHelper.ImageData(result.image, scale: result.scale)
             }.value
-            if NSPasteboard.general.changeCount == changeCount {
-                PasteboardHelper.copyImage(encoded)
+            if pasteboard.changeCount == changeCount {
+                PasteboardHelper.copyImage(encoded, to: pasteboard)
             }
             if options.saveToFile {
                 exportData = encoded.data(for: options.format)
@@ -249,62 +280,102 @@ final class CaptureCoordinator {
             SoundPlayer.playCapture(options.captureSound)
         }
 
-        let recordID = UUID()
-        DispatchQueue.global(qos: .userInitiated).async { [exportData] in
-            var savedURL: URL?
-            var fileSize = 0
-            if options.saveToFile {
-                let filename = FileNameGenerator.generate(
-                    pattern: options.filenamePattern,
-                    mode: result.mode,
-                    appName: result.applicationName
-                )
-                // Saves run concurrently, and encoding a large capture takes
-                // long enough for a second same-second capture to pick the
-                // same name. Reserving the name atomically keeps them apart.
-                if let url = FileManager.default.reserveUniqueURL(
-                    for: options.saveDirectory
-                        .appendingPathComponent(filename)
-                        .appendingPathExtension(options.format.fileExtension)
-                ) {
-                    if let exportData, (try? exportData.write(to: url)) != nil {
-                        savedURL = url
-                        fileSize = exportData.count
-                    } else if ImageUtils.save(
-                        result.image, to: url, format: options.format, jpegQuality: options.jpegQuality, scale: result.scale
-                    ) {
-                        savedURL = url
-                        fileSize = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-                    } else {
-                        try? FileManager.default.removeItem(at: url)
-                    }
-                }
-            }
-            let thumbnail = ImageUtils.generateThumbnail(result.image)
-            let thumbnailURL = thumbnail.flatMap { HistoryManager.saveThumbnail($0, for: recordID) }
-            let saveFailed = options.saveToFile && savedURL == nil
-
+        DispatchQueue.global(qos: .userInitiated).async { [self, exportData] in
+            let saved = Self.save(
+                result, recordID: recordID, thumbnail: thumbnail, exportData: exportData,
+                options: options, historyDirectory: historyDirectory
+            )
             DispatchQueue.main.async {
-                NotificationCenter.default.post(
-                    name: .captureCompleted,
-                    object: CaptureCompletedInfo(
-                        recordID: recordID,
-                        result: result,
-                        savedURL: savedURL,
-                        fileSize: fileSize,
-                        thumbnail: thumbnail,
-                        thumbnailURL: thumbnailURL
-                    )
-                )
-                // After the post: the alert is modal, and the capture should
-                // already be in the Quick Access overlay while it is up.
-                if saveFailed {
-                    MainActor.assumeIsolated {
-                        CaptureFailureAlert.presentSaveFailure(directory: options.saveDirectory)
+                MainActor.assumeIsolated {
+                    self.notificationCenter.post(name: .captureSaved, object: saved)
+                    guard options.saveToFile, saved.savedURL == nil else {
+                        self.saveDidFinish()
+                        return
                     }
+                    self.reportSaveFailure(directory: options.saveDirectory)
                 }
             }
         }
+    }
+
+    /// Writes the screenshot file and the history thumbnail. Call off the main thread.
+    static func save(
+        _ result: CaptureResult,
+        recordID: UUID,
+        thumbnail: CGImage?,
+        exportData: Data?,
+        options: CaptureOptions,
+        historyDirectory: URL
+    ) -> CaptureSavedInfo {
+        var savedURL: URL?
+        var fileSize = 0
+        if options.saveToFile {
+            let filename = FileNameGenerator.generate(
+                pattern: options.filenamePattern,
+                mode: result.mode,
+                appName: result.applicationName
+            )
+            // Saves run concurrently, and encoding a large capture takes
+            // long enough for a second same-second capture to pick the
+            // same name. Reserving the name atomically keeps them apart.
+            if let url = FileManager.default.reserveUniqueURL(
+                for: options.saveDirectory
+                    .appendingPathComponent(filename)
+                    .appendingPathExtension(options.format.fileExtension)
+            ) {
+                if let exportData, (try? exportData.write(to: url)) != nil {
+                    savedURL = url
+                    fileSize = exportData.count
+                } else if ImageUtils.save(
+                    result.image, to: url, format: options.format, jpegQuality: options.jpegQuality, scale: result.scale
+                ) {
+                    savedURL = url
+                    fileSize = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+                } else {
+                    try? FileManager.default.removeItem(at: url)
+                }
+            }
+        }
+        return CaptureSavedInfo(
+            recordID: recordID,
+            image: result.image,
+            savedURL: savedURL,
+            fileSize: fileSize,
+            thumbnailURL: thumbnail.flatMap { HistoryManager.saveThumbnail($0, for: recordID, in: historyDirectory) }
+        )
+    }
+
+    /// Runs `completion` once every capture taken so far is saved. Returns
+    /// false, without keeping it, when there is nothing to wait for.
+    @MainActor
+    func waitForSaves(then completion: @escaping () -> Void) -> Bool {
+        guard unfinishedSaves > 0 else { return false }
+        savesCompletion = completion
+        return true
+    }
+
+    @MainActor
+    private func reportSaveFailure(directory: URL) {
+        // A quit that is already waiting must not end the app before the alert
+        // is read. One that comes while the alert is up must not wait for it.
+        let isQuitting = savesCompletion != nil
+        if !isQuitting { saveDidFinish() }
+        // From the run loop, not this main-queue block: a modal alert in here
+        // would hold up every other save, and a quit waiting for them.
+        RunLoop.main.perform(inModes: [.common]) {
+            MainActor.assumeIsolated {
+                CaptureFailureAlert.presentSaveFailure(directory: directory)
+                if isQuitting { self.saveDidFinish() }
+            }
+        }
+    }
+
+    @MainActor
+    private func saveDidFinish() {
+        unfinishedSaves -= 1
+        guard unfinishedSaves == 0, let completion = savesCompletion else { return }
+        savesCompletion = nil
+        completion()
     }
 
     /// Hands focus back to the app the user was in after a selector-driven
@@ -331,16 +402,28 @@ final class CaptureCoordinator {
     }
 }
 
+/// Posted as the object of `.captureCompleted` as soon as a capture can be
+/// shown. `.captureSaved` always follows with the same `recordID`.
 struct CaptureCompletedInfo {
     let recordID: UUID
     let result: CaptureResult
+    let thumbnail: CGImage?
+    /// Whether a screenshot file is being written.
+    let isSaving: Bool
+}
+
+/// Posted as the object of `.captureSaved`.
+struct CaptureSavedInfo {
+    let recordID: UUID
+    let image: CGImage
+    /// Nil when "Save to File" is off or the file couldn't be written.
     let savedURL: URL?
     let fileSize: Int
-    let thumbnail: CGImage?
     let thumbnailURL: URL?
 }
 
 extension Notification.Name {
+    static let captureSaved = Notification.Name("captureSaved")
     static let showAllInOneHUD = Notification.Name("showAllInOneHUD")
     static let startOCRCapture = Notification.Name("startOCRCapture")
     static let startTimerCapture = Notification.Name("startTimerCapture")

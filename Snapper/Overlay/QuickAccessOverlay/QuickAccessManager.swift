@@ -14,6 +14,9 @@ final class QuickAccessManager {
     private var panel: QuickAccessPanel?
     private let appState: AppState
     @ObservationIgnored private var observerTokens: [NSObjectProtocol] = []
+    /// What the user asked for while a capture's file was still being written,
+    /// by record. A key exists exactly as long as that save runs.
+    @ObservationIgnored private var afterSave: [UUID: [(CaptureSavedInfo) -> Void]] = [:]
     private let thumbnailWidth: CGFloat = 240
     private let thumbnailMaxHeight: CGFloat = 170
     private let thumbnailHorizontalInset: CGFloat = 8
@@ -45,6 +48,16 @@ final class QuickAccessManager {
             self?.addCapture(info)
         }
         observerTokens.append(token)
+
+        let savedToken = NotificationCenter.default.addObserver(
+            forName: .captureSaved,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let info = notification.object as? CaptureSavedInfo else { return }
+            self?.finishSave(info)
+        }
+        observerTokens.append(savedToken)
     }
 
     private func observeLayoutChanges() {
@@ -72,20 +85,43 @@ final class QuickAccessManager {
         let capture = QuickAccessCapture(
             id: UUID(),
             recordID: info.recordID,
-            inMemoryImage: info.savedURL == nil ? info.result.image : nil,
+            inMemoryImage: info.result.image,
             thumbnail: thumbnail,
             mode: info.result.mode,
             timestamp: info.result.timestamp,
-            savedURL: info.savedURL,
+            savedURL: nil,
             width: info.result.width,
             height: info.result.height,
-            fileSize: info.fileSize,
+            fileSize: 0,
             scale: info.result.scale,
-            originalFile: info.savedURL.flatMap(CaptureFileVersion.init)
+            isSaving: info.isSaving
         )
+        if info.isSaving { afterSave[info.recordID] = [] }
         captures.insert(capture, at: 0)
         trimCaptures()
         showPanel()
+    }
+
+    /// The automatic save of a capture ended, with or without a file.
+    func finishSave(_ info: CaptureSavedInfo) {
+        guard let actions = afterSave.removeValue(forKey: info.recordID) else { return }
+        if let index = captures.firstIndex(where: { $0.recordID == info.recordID }) {
+            captures[index] = captures[index].finishingSave(info)
+            trimCaptures()
+            updatePanelLayout(animated: true)
+        }
+        for action in actions { action(info) }
+    }
+
+    /// Runs `action` with the capture as it is once its save has ended, which
+    /// is right away unless its file is still being written.
+    private func whenSaved(_ capture: QuickAccessCapture, perform action: @escaping (QuickAccessCapture) -> Void) {
+        if afterSave[capture.recordID] != nil {
+            afterSave[capture.recordID]?.append { action(capture.finishingSave($0)) }
+        } else {
+            // The view may still hold the capture as it was before its save ended.
+            action(captures.first { $0.id == capture.id } ?? capture)
+        }
     }
 
     /// Drops the oldest captures that are safely on disk while the list is over
@@ -95,7 +131,7 @@ final class QuickAccessManager {
         // "Save All" trims once at the end, so the list doesn't shift under it.
         if !isSavingAll {
             for index in captures.indices.dropFirst().reversed()
-            where captures.count > maxCaptures && !captures[index].isOnlyCopy {
+            where captures.count > maxCaptures && !captures[index].isOnlyCopy && !captures[index].isSaving {
                 captures.remove(at: index)
             }
         }
@@ -127,7 +163,36 @@ final class QuickAccessManager {
         NotificationCenter.default.post(name: .openEditor, object: ImageWrapper(image, scale: capture.scale))
         // An unchanged editor closes without a save prompt. For unsaved
         // captures the overlay may be the only way to recover the original.
-        if capture.savedURL != nil { removeCapture(capture.id) }
+        whenSaved(capture) { [weak self] capture in
+            if capture.savedURL != nil { self?.removeCapture(capture.id) }
+        }
+    }
+
+    func showInFinder(_ capture: QuickAccessCapture) {
+        whenSaved(capture) { capture in
+            guard let url = capture.savedURL else { return }
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+    }
+
+    /// Moves the capture's file, if it has one, to the Trash and removes the
+    /// capture from the overlay and history.
+    func discard(_ capture: QuickAccessCapture) {
+        // The thumbnail goes at once; a file still being written follows.
+        if afterSave[capture.recordID] != nil { removeCapture(capture.id) }
+        whenSaved(capture) { [weak self] capture in
+            do {
+                try capture.trashSavedFile()
+            } catch QuickAccessCapture.TrashError.fileChanged {
+                PasteboardHelper.showStatus("File changed. Check Finder before deleting.", systemImage: "exclamationmark.triangle", on: self?.screen)
+                return
+            } catch {
+                PasteboardHelper.showStatus("Couldn’t move to Trash", systemImage: "exclamationmark.triangle", on: self?.screen)
+                return
+            }
+            self?.removeCapture(capture.id)
+            NotificationCenter.default.post(name: .deleteHistoryRecord, object: capture.recordID)
+        }
     }
 
     /// Records that a capture which had no file has been written to `url`, so
@@ -333,21 +398,26 @@ struct CaptureFileVersion: Equatable {
 struct QuickAccessCapture: Identifiable {
     let id: UUID
     let recordID: UUID
-    let inMemoryImage: CGImage?
+    var inMemoryImage: CGImage?
     let thumbnail: CGImage
     let mode: CaptureMode
     let timestamp: Date
-    let savedURL: URL?
+    var savedURL: URL?
     let width: Int
     let height: Int
-    let fileSize: Int
+    var fileSize: Int
     let scale: CGFloat
     var originalFile: CaptureFileVersion? = nil
+    /// Its screenshot file is still being written.
+    var isSaving = false
+
+    /// Whether the file actions (reveal, trash, dismiss) apply.
+    var hasFile: Bool { savedURL != nil || isSaving }
 
     /// Whether dropping this capture would lose its full image: it is held in
     /// memory, and no file of it exists or that file was deleted or replaced.
     var isOnlyCopy: Bool {
-        guard inMemoryImage != nil else { return false }
+        guard inMemoryImage != nil, !isSaving else { return false }
         guard let savedURL, let originalFile else { return true }
         return CaptureFileVersion(savedURL) != originalFile
     }
@@ -376,20 +446,20 @@ struct QuickAccessCapture: Identifiable {
     /// The same capture, now backed by a file. The in-memory image is kept:
     /// the file may be a lossy copy of it.
     func saved(to url: URL, fileSize: Int) -> QuickAccessCapture {
-        QuickAccessCapture(
-            id: id,
-            recordID: recordID,
-            inMemoryImage: inMemoryImage,
-            thumbnail: thumbnail,
-            mode: mode,
-            timestamp: timestamp,
-            savedURL: url,
-            width: width,
-            height: height,
-            fileSize: fileSize,
-            scale: scale,
-            originalFile: CaptureFileVersion(url)
-        )
+        var capture = self
+        capture.savedURL = url
+        capture.fileSize = fileSize
+        capture.originalFile = CaptureFileVersion(url)
+        return capture
+    }
+
+    /// The same capture after its automatic save. Once there is a file the
+    /// full image is read from it when needed instead of being held here.
+    func finishingSave(_ info: CaptureSavedInfo) -> QuickAccessCapture {
+        var capture = info.savedURL.map { saved(to: $0, fileSize: info.fileSize) } ?? self
+        capture.isSaving = false
+        if info.savedURL != nil { capture.inMemoryImage = nil }
+        return capture
     }
 
     func resolvedImage() -> CGImage? {
