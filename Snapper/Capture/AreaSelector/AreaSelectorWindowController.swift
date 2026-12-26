@@ -146,7 +146,8 @@ final class AreaSelectorWindowController {
         self.completion = completion
     }
 
-    func show(freezeScreen: Bool, showMagnifier: Bool = false, retinaScale: Bool = true) {
+    /// `showsCursor` keeps the cursor of this moment in a frozen screen.
+    func show(freezeScreen: Bool, showMagnifier: Bool = false, retinaScale: Bool = true, showsCursor: Bool = false) {
         didFinish = false
         didClose = false
         self.freezeScreen = freezeScreen
@@ -172,7 +173,7 @@ final class AreaSelectorWindowController {
             self?.frozenWindows = ScreenWindow.onScreen()
             // Without a snapshot (e.g. no Screen Recording permission) the
             // selector still works, just unfrozen and without a magnifier.
-            let snapshots = try? await captureService.captureDisplaySnapshots()
+            let snapshots = try? await captureService.captureDisplaySnapshots(showsCursor: showsCursor && freezeScreen)
             guard let self, !self.didFinish, !self.didClose else { return }
             self.isTakingSnapshot = false
             self.frozenSnapshot = snapshots.flatMap { self.makeFrozenSnapshot(from: $0) }
@@ -248,8 +249,9 @@ final class AreaSelectorWindowController {
         for window in overlayWindows {
             window.close()
         }
-        // The hand or resize cursor belongs to the area that was open.
-        if area != nil { NSCursor.arrow.set() }
+        // The crosshair must not outlive the selector, or a capture that
+        // includes the cursor could show it.
+        if !overlayWindows.isEmpty { NSCursor.arrow.set() }
         overlayWindows.removeAll()
         overlayViews.removeAll()
         overlayScreenFrames.removeAll()

@@ -5,6 +5,8 @@ let journeys: [Journey] = [
     .areaCapture, .areaCaptureLive, .shortcuts,
     .areaAdjust,
     .areaRepeat,
+    .areaCursor,
+    .areaCursorLive,
 ]
 
 let arguments = Array(CommandLine.arguments.dropFirst())

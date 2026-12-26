@@ -126,7 +126,9 @@ final class CaptureCoordinator {
         Task {
             do {
                 let windows = ScreenWindow.onScreen()
-                let capture = try await captureService.captureFullscreen(at: mouse, retinaScale: options.retina2x)
+                let capture = try await captureService.captureFullscreen(
+                    at: mouse, retinaScale: options.retina2x, showsCursor: options.includeCursor
+                )
                 // Only a window on the captured display can name the app.
                 let appName = ScreenWindow.frontmostApp(windows: windows.filter { $0.frame.intersects(capture.sourceRect) })
                 let result = CaptureResult(
@@ -170,7 +172,8 @@ final class CaptureCoordinator {
                     } else {
                         image = try await self.captureService.captureRect(
                             cgRect,
-                            retinaScale: options.retina2x
+                            retinaScale: options.retina2x,
+                            showsCursor: options.includeCursor
                         )
                     }
                     let result = CaptureResult(
@@ -193,7 +196,8 @@ final class CaptureCoordinator {
         areaSelectorController?.show(
             freezeScreen: options.freezeScreen,
             showMagnifier: options.showMagnifier,
-            retinaScale: options.retina2x
+            retinaScale: options.retina2x,
+            showsCursor: options.includeCursor
         )
     }
 
@@ -215,7 +219,8 @@ final class CaptureCoordinator {
                     let capture = try await self.captureService.captureWindow(
                         windowInfo.window,
                         retinaScale: options.retina2x,
-                        includeShadow: options.includeShadow
+                        includeShadow: options.includeShadow,
+                        showsCursor: options.includeCursor
                     )
                     let result = CaptureResult(
                         image: capture.image,

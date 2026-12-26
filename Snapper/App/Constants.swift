@@ -23,6 +23,7 @@ enum Constants {
         static let windowCaptureIncludeShadow = "windowCaptureIncludeShadow"
         static let hotkeyBindings = "hotkeyBindings"
         static let captureAllDisplays = "captureAllDisplays"
+        static let includeCursor = "includeCursor"
         static let lastArea = "lastArea"
         static let hasRepeatedArea = "hasRepeatedArea"
     }

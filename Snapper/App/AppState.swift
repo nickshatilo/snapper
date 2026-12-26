@@ -76,6 +76,10 @@ final class AppState {
         didSet { enqueueDefault(captureAllDisplays, forKey: Constants.Keys.captureAllDisplays) }
     }
 
+    var includeCursor: Bool {
+        didSet { enqueueDefault(includeCursor, forKey: Constants.Keys.includeCursor) }
+    }
+
     var overlayCorner: OverlayCorner {
         didSet {
             enqueueDefault(overlayCorner.rawValue, forKey: Constants.Keys.overlayCorner)
@@ -149,6 +153,7 @@ final class AppState {
             self.captureAllDisplays = usedBefore
             defaults.set(usedBefore, forKey: Constants.Keys.captureAllDisplays)
         }
+        self.includeCursor = defaults.bool(forKey: Constants.Keys.includeCursor)
 
         if let raw = defaults.string(forKey: Constants.Keys.overlayCorner),
            let corner = OverlayCorner(rawValue: raw) {

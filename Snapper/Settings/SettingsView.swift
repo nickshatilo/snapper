@@ -270,6 +270,12 @@ struct SettingsView: View {
                 subtitle: "Off, a full screen capture shows only the display your pointer is on.",
                 isOn: appState.captureAllDisplays
             )
+
+            ToggleRow(
+                title: "Include the Cursor",
+                subtitle: "Show the pointer in full screen, area and window captures.",
+                isOn: appState.includeCursor
+            )
         }
     }
 
