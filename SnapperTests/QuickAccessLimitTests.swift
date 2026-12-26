@@ -66,7 +66,7 @@ final class QuickAccessLimitTests: XCTestCase {
     func testDeletedOrReplacedFileMakesCaptureAnOnlyCopy() throws {
         let deleted = addUnsaved(), replaced = addUnsaved(), intact = addUnsaved()
         for id in [deleted, replaced, intact] {
-            manager.markSaved(id: id, url: try writeFile("\(id).png"), fileSize: 1, version: version("\(id).png"))
+            manager.markSaved(id: id, as: try XCTUnwrap(SavedFile(try writeFile("\(id).png"))))
         }
         XCTAssertFalse(manager.captures.contains(where: \.isOnlyCopy))
         try FileManager.default.removeItem(at: directory.appendingPathComponent("\(deleted).png"))
@@ -76,12 +76,27 @@ final class QuickAccessLimitTests: XCTestCase {
         XCTAssertEqual(manager.captures.count, 20)
         XCTAssertEqual(manager.captures.suffix(2).map(\.id), [replaced, deleted], "only the intact file's capture may go")
         XCTAssertTrue(manager.captures.allSatisfy(\.isOnlyCopy))
+        XCTAssertEqual(manager.onlyCopyCount, 20, "quitting asks about the same ones")
 
         // Without its image there is nothing left to protect.
         let url = try writeFile("gone.png")
-        let gone = add(savedURL: url)
+        let gone = try addSaved(url)
         try FileManager.default.removeItem(at: url)
         XCTAssertFalse(try XCTUnwrap(manager.captures.first { $0.id == gone }).isOnlyCopy)
+    }
+
+    func testCapturesWithACopyInHistoryAreTrimmedLikeSavedOnes() throws {
+        let kept = try (0..<21).map { _ in try addKeptInHistory() }
+        XCTAssertEqual(manager.captures.map(\.id), kept.dropFirst().reversed())
+        XCTAssertEqual(manager.unsavedNoticeCount, 0)
+        XCTAssertEqual(manager.onlyCopyCount, 0)
+
+        // Removing one from history leaves it only here.
+        try FileManager.default.removeItem(at: XCTUnwrap(manager.captures.last?.copy?.url))
+        XCTAssertEqual(manager.onlyCopyCount, 1)
+        _ = try addKeptInHistory()
+        XCTAssertEqual(manager.captures.last?.id, kept[1])
+        XCTAssertEqual(manager.captures.count, 20)
     }
 
     func testDiscardOldestRemovesOnlyTheOldestUnsavedCapture() {
@@ -172,15 +187,7 @@ final class QuickAccessLimitTests: XCTestCase {
     }
 
     func testCaptureDiscardedWhileSaveAllWritesItLeavesNoFile() async throws {
-        // Large enough to still be encoding when it is discarded.
-        let bitmap = EditorFixTests.Bitmap(width: 3000, height: 3000)
-        for _ in 0..<4000 {
-            bitmap.fill(
-                CGRect(x: .random(in: 0..<3000), y: .random(in: 0..<3000), width: 90, height: 70),
-                r: .random(in: 0...1), g: .random(in: 0...1), b: .random(in: 0...1)
-            )
-        }
-        addUnsaved(bitmap.image())
+        addUnsaved(slowImage())
         let capture = manager.captures[0]
         let deleted = expectation(forNotification: .deleteHistoryRecord, object: nil) { $0.object as? UUID == capture.recordID }
 
@@ -195,10 +202,55 @@ final class QuickAccessLimitTests: XCTestCase {
         XCTAssertEqual(try savedFiles(), [])
     }
 
+    func testSaveAllWaitsForTheAutomaticSaveOfACapture() async throws {
+        for _ in 0..<20 { addUnsaved() }
+        let discarded = addSaving(slowImage(), toFile: false)
+        let saving = Task { await manager.saveAllUnsaved() }
+        // Long enough for all 20, and to be writing the last one if it doesn't wait.
+        for _ in 0..<2000 where try savedFiles().count < 20 { try await Task.sleep(nanoseconds: 1_000_000) }
+        try await Task.sleep(nanoseconds: 30_000_000)
+        manager.discard(discarded)
+        finishSave(discarded.recordID, copy: SavedFile(try writeFile("copy.png")))
+        await saving.value
+
+        XCTAssertEqual(try savedFiles().count, 20)
+        XCTAssertEqual(manager.captures.count, 20)
+
+        // One that isn't discarded is written, although history has it by now.
+        let kept = addSaving(toFile: false)
+        for _ in 0..<20 { addUnsaved() }
+        let savingAgain = Task { await manager.saveAllUnsaved() }
+        while !manager.isSavingAll { await Task.yield() }
+        finishSave(kept.recordID, copy: SavedFile(try writeFile("copy.png")))
+        await savingAgain.value
+        XCTAssertEqual(try savedFiles().count, 41)
+    }
+
+    func testQuittingWaitsForSaveAllAndWhatWasAskedMeanwhile() async throws {
+        XCTAssertFalse(manager.waitForSaveAll {}, "nothing to wait for")
+        addUnsaved(slowImage())
+        let capture = manager.captures[0]
+        var isDeleted = false
+        let token = NotificationCenter.default.addObserver(forName: .deleteHistoryRecord, object: nil, queue: nil) { _ in
+            isDeleted = true
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+        let saving = Task { await manager.saveAllUnsaved() }
+        while try savedFiles().isEmpty { try await Task.sleep(nanoseconds: 1_000_000) }
+        manager.discard(capture)
+
+        let quit = expectation(description: "The app may quit")
+        if !manager.waitForSaveAll(then: { quit.fulfill() }) { quit.fulfill() }
+        await fulfillment(of: [quit], timeout: 10)
+
+        XCTAssertEqual(try savedFiles(), [])
+        XCTAssertTrue(isDeleted)
+        await saving.value
+    }
+
     // MARK: - Nothing could be written
 
     func testCaptureThatWasWrittenNowhereComesBackAndIsCountedWhenQuitting() throws {
-        let history = HistoryManager(storeURL: directory.appendingPathComponent("History.store"))
         let kept = addSaving(), dismissed = addSaving(), discarded = addSaving(), stillShown = addSaving()
         var options = CaptureOptions()
         options.saveDirectory = directory.appendingPathComponent("missing")
@@ -212,7 +264,6 @@ final class QuickAccessLimitTests: XCTestCase {
             ))
         }
         save(kept)
-        XCTAssertTrue(history.hasOriginal(kept.recordID))
 
         // As on a full disk, neither the file nor the copy can be written.
         let originals = directory.appendingPathComponent("originals")
@@ -223,13 +274,13 @@ final class QuickAccessLimitTests: XCTestCase {
         for capture in [dismissed, discarded, stillShown] { save(capture) }
 
         XCTAssertEqual(manager.captures.map(\.id), [dismissed.id, stillShown.id, kept.id])
-        XCTAssertTrue(manager.captures.allSatisfy(\.isOnlyCopy))
         try FileManager.default.removeItem(at: originals)
         try FileManager.default.moveItem(at: directory.appendingPathComponent("aside"), to: originals)
-        XCTAssertEqual(manager.capturesOnlyInMemory(besides: history.hasOriginal), 2)
+        XCTAssertEqual(manager.captures.filter(\.isOnlyCopy).map(\.id), [dismissed.id, stillShown.id])
+        XCTAssertEqual(manager.onlyCopyCount, 2)
         manager.removeCapture(dismissed.id)
         manager.removeCapture(stillShown.id)
-        XCTAssertEqual(manager.capturesOnlyInMemory(besides: history.hasOriginal), 0, "history has the other one")
+        XCTAssertEqual(manager.onlyCopyCount, 0, "history has the other one")
     }
 
     // MARK: - While the file is still being written
@@ -245,27 +296,27 @@ final class QuickAccessLimitTests: XCTestCase {
             ),
             recordID: capture.recordID, thumbnail: nil, exportData: nil, options: options, historyDirectory: directory
         )
-        let url = try XCTUnwrap(info.savedURL)
+        let url = try XCTUnwrap(info.file?.url)
         try Data("another document".utf8).write(to: url, options: .atomic)
 
         manager.finishSave(info)
 
         let saved = try XCTUnwrap(manager.captures.first)
-        XCTAssertNotEqual(saved.originalFile, CaptureFileVersion(url), "Move to Trash would take the other document")
+        XCTAssertEqual(saved.file?.isIntact, false, "Move to Trash would take the other document")
         XCTAssertTrue(saved.resolvedImage() === image, "this is the only copy again")
-        guard saved.originalFile != CaptureFileVersion(url) else { return }
+        guard saved.file?.isIntact == false else { return }
         XCTAssertThrowsError(try saved.removeSavedFile())
     }
 
-    private func addSaving() -> QuickAccessCapture {
+    private func addSaving(_ image: CGImage? = nil, toFile: Bool = true) -> QuickAccessCapture {
         manager.addCapture(CaptureCompletedInfo(
             recordID: UUID(),
             result: CaptureResult(
-                image: image, mode: .area, timestamp: timestamp, sourceRect: .zero,
+                image: image ?? self.image, mode: .area, timestamp: timestamp, sourceRect: .zero,
                 windowName: nil, applicationName: nil, scale: 2
             ),
             thumbnail: nil,
-            isSaving: true
+            isSaving: toFile
         ))
         return manager.captures[0]
     }
@@ -277,8 +328,8 @@ final class QuickAccessLimitTests: XCTestCase {
         manager.openInEditor(saving)
         XCTAssertEqual(manager.captures.map(\.id), [saving.id, failing.id])
 
-        finishSave(saving.recordID, savedURL: try writeFile("saved.png"))
-        finishSave(failing.recordID, savedURL: nil)
+        finishSave(saving.recordID, file: SavedFile(try writeFile("saved.png")))
+        finishSave(failing.recordID)
 
         // The one that couldn't be saved is still here, as an unsaved capture.
         XCTAssertEqual(manager.captures.map(\.id), [failing.id])
@@ -298,7 +349,7 @@ final class QuickAccessLimitTests: XCTestCase {
         XCTAssertTrue(manager.captures.isEmpty)
         XCTAssertTrue(deleted.isEmpty, "its file isn't there to trash yet")
 
-        finishSave(capture.recordID, savedURL: directory.appendingPathComponent("already gone.png"))
+        finishSave(capture.recordID)
         XCTAssertEqual(deleted, [capture.recordID])
     }
 
@@ -309,7 +360,7 @@ final class QuickAccessLimitTests: XCTestCase {
         XCTAssertEqual(manager.captures.last?.id, saving.id)
         XCTAssertEqual(manager.unsavedNoticeCount, 0)
 
-        finishSave(saving.recordID, savedURL: try writeFile("saved.png"))
+        finishSave(saving.recordID, file: SavedFile(try writeFile("saved.png")))
         XCTAssertNil(manager.captures.last?.inMemoryImage, "the file has it now")
     }
 
@@ -317,37 +368,46 @@ final class QuickAccessLimitTests: XCTestCase {
 
     private let timestamp = Date(timeIntervalSince1970: 1_700_000_000)
 
+    /// Large enough to still be encoding when a test does something meanwhile.
+    private func slowImage() -> CGImage {
+        let bitmap = EditorFixTests.Bitmap(width: 3000, height: 3000)
+        for _ in 0..<4000 {
+            bitmap.fill(
+                CGRect(x: .random(in: 0..<3000), y: .random(in: 0..<3000), width: 90, height: 70),
+                r: .random(in: 0...1), g: .random(in: 0...1), b: .random(in: 0...1)
+            )
+        }
+        return bitmap.image()
+    }
 
     @discardableResult
-    private func addUnsaved(_ image: CGImage? = nil) -> UUID { add(savedURL: nil, image: image) }
+    private func addUnsaved(_ image: CGImage? = nil) -> UUID {
+        let capture = addSaving(image, toFile: false)
+        finishSave(capture.recordID)
+        return capture.id
+    }
 
-    private func addSaved() throws -> UUID { add(savedURL: try writeFile("\(UUID()).png")) }
+    private func addKeptInHistory() throws -> UUID {
+        let capture = addSaving(toFile: false)
+        finishSave(capture.recordID, copy: SavedFile(try writeFile("\(UUID()).png")))
+        return capture.id
+    }
 
-    private func add(savedURL: URL?, image: CGImage? = nil) -> UUID {
-        let recordID = UUID()
-        manager.addCapture(CaptureCompletedInfo(
+    private func addSaved(_ url: URL? = nil) throws -> UUID {
+        let capture = addSaving()
+        finishSave(capture.recordID, file: SavedFile(try url ?? writeFile("\(UUID()).png")))
+        return capture.id
+    }
+
+    private func finishSave(_ recordID: UUID, file: SavedFile? = nil, copy: SavedFile? = nil) {
+        manager.finishSave(CaptureSavedInfo(
             recordID: recordID,
             result: CaptureResult(
-                image: image ?? self.image, mode: .area, timestamp: timestamp, sourceRect: .zero,
+                image: image, mode: .area, timestamp: timestamp, sourceRect: .zero,
                 windowName: nil, applicationName: nil, scale: 2
             ),
-            thumbnail: nil,
-            isSaving: savedURL != nil
+            file: file, copy: copy, thumbnailURL: nil
         ))
-        let id = manager.captures[0].id
-        if savedURL != nil { finishSave(recordID, savedURL: savedURL) }
-        return id
-    }
-
-    private func finishSave(_ recordID: UUID, savedURL: URL?) {
-        manager.finishSave(CaptureSavedInfo(
-            recordID: recordID, image: image, savedURL: savedURL, fileSize: 5, thumbnailURL: nil,
-            version: savedURL.flatMap(CaptureFileVersion.init)
-        ))
-    }
-
-    private func version(_ name: String) -> CaptureFileVersion? {
-        CaptureFileVersion(directory.appendingPathComponent(name))
     }
 
     private func writeFile(_ name: String) throws -> URL {

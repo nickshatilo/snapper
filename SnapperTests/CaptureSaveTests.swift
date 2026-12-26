@@ -57,7 +57,7 @@ final class CaptureSaveTests: XCTestCase {
         await fulfillment(of: [quit], timeout: 10)
 
         XCTAssertEqual(events, ["shown", "saved", "quit"])
-        XCTAssertEqual(ImageUtils.loadImage(at: try XCTUnwrap(saved?.savedURL))?.image.width, 40)
+        XCTAssertEqual(ImageUtils.loadImage(at: try XCTUnwrap(saved?.file?.url))?.image.width, 40)
         XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(saved?.thumbnailURL).path))
         XCTAssertFalse(coordinator.waitForSaves {}, "nothing left to wait for")
     }
@@ -115,8 +115,8 @@ final class CaptureSaveTests: XCTestCase {
             result(), recordID: id, thumbnail: nil, exportData: nil, options: options, historyDirectory: directory
         )
 
-        XCTAssertNil(saved.savedURL)
-        XCTAssertGreaterThan(saved.fileSize, 0)
+        XCTAssertNil(saved.file)
+        XCTAssertNotNil(saved.copy)
         let history = HistoryManager(storeURL: directory.appendingPathComponent("History.store"))
         let record = CaptureRecord(id: id, captureType: "area", width: 40, height: 30, filePath: "")
         XCTAssertEqual(ImageUtils.loadImage(at: history.imageURL(for: record))?.image.width, 40)

@@ -20,10 +20,10 @@ final class HistoryAuditTests: XCTestCase {
         try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
         let capture = QuickAccessCapture(
             id: UUID(), recordID: UUID(), inMemoryImage: nil, thumbnail: image,
-            mode: .area, timestamp: Date(), savedURL: nil,
-            width: image.width, height: image.height, fileSize: 0, scale: 1
-        ).saved(to: url, fileSize: data.count, version: CaptureFileVersion(url))
-        XCTAssertNotNil(capture.originalFile)
+            mode: .area, timestamp: Date(),
+            width: image.width, height: image.height, scale: 1, file: SavedFile(url)
+        )
+        XCTAssertNotNil(capture.file)
         XCTAssertEqual(capture.resolvedImage()?.width, 8)
 
         let replacement = EditorFixTests.Bitmap(width: 12, height: 6).image()
@@ -45,8 +45,8 @@ final class HistoryAuditTests: XCTestCase {
         let image = EditorFixTests.Bitmap(width: 8, height: 6).image()
         let capture = QuickAccessCapture(
             id: UUID(), recordID: UUID(), inMemoryImage: image, thumbnail: image,
-            mode: .area, timestamp: Date(), savedURL: nil,
-            width: image.width, height: image.height, fileSize: 0, scale: 2
+            mode: .area, timestamp: Date(),
+            width: image.width, height: image.height, scale: 2
         )
         manager.captures = [capture]
         let opened = expectation(forNotification: .openEditor, object: nil) { notification in

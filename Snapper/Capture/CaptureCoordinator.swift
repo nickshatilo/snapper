@@ -21,6 +21,7 @@ final class CaptureCoordinator {
     private var observerTokens: [NSObjectProtocol] = []
     private let pasteboard: NSPasteboard
     private let historyDirectory: URL
+    private let keepsHistoryCopies: Bool
     private var unfinishedSaves = 0
     private var savesCompletion: (() -> Void)?
 
@@ -28,12 +29,14 @@ final class CaptureCoordinator {
         appState: AppState,
         notificationCenter: NotificationCenter = .default,
         pasteboard: NSPasteboard = .general,
-        historyDirectory: URL = Constants.App.historyDirectory
+        historyDirectory: URL = Constants.App.historyDirectory,
+        keepsHistoryCopies: Bool = true
     ) {
         self.appState = appState
         self.notificationCenter = notificationCenter
         self.pasteboard = pasteboard
         self.historyDirectory = historyDirectory
+        self.keepsHistoryCopies = keepsHistoryCopies
         observeCaptureTriggers()
     }
 
@@ -285,13 +288,13 @@ final class CaptureCoordinator {
         DispatchQueue.global(qos: .userInitiated).async { [self, exportData] in
             let saved = Self.save(
                 result, recordID: recordID, thumbnail: thumbnail, exportData: exportData,
-                options: options, historyDirectory: historyDirectory
+                options: options, historyDirectory: historyDirectory, keepsCopy: keepsHistoryCopies
             )
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.notificationCenter.post(name: .captureSaved, object: saved)
-                    guard options.saveToFile, saved.savedURL == nil else {
-                        if saved.savedURL == nil, saved.fileSize == 0 {
+                    guard options.saveToFile, saved.file == nil else {
+                        if saved.size == 0 {
                             PasteboardHelper.showStatus("Couldn’t keep a copy in History", systemImage: "exclamationmark.triangle")
                         }
                         self.saveDidFinish()
@@ -311,13 +314,12 @@ final class CaptureCoordinator {
         thumbnail: CGImage?,
         exportData: Data?,
         options: CaptureOptions,
-        historyDirectory: URL
+        historyDirectory: URL,
+        keepsCopy: Bool = true
     ) -> CaptureSavedInfo {
         // First, so a capture that a crash leaves with only its copy has one.
         let thumbnailURL = thumbnail.flatMap { HistoryManager.saveThumbnail($0, for: recordID, in: historyDirectory) }
-        var savedURL: URL?
-        var version: CaptureFileVersion?
-        var fileSize = 0
+        var file: SavedFile?
         if options.saveToFile {
             let filename = FileNameGenerator.generate(
                 pattern: options.filenamePattern,
@@ -333,35 +335,24 @@ final class CaptureCoordinator {
                     .appendingPathExtension(options.format.fileExtension)
             ) {
                 if let exportData, (try? exportData.write(to: url)) != nil {
-                    savedURL = url
-                    fileSize = exportData.count
+                    file = SavedFile(url)
                 } else if ImageUtils.save(
                     result.image, to: url, format: options.format, jpegQuality: options.jpegQuality, scale: result.scale
                 ) {
-                    savedURL = url
-                    fileSize = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+                    file = SavedFile(url)
                 } else {
                     try? FileManager.default.removeItem(at: url)
                 }
-                // Now, before anything else can appear at this path.
-                version = savedURL.flatMap(CaptureFileVersion.init)
             }
         }
-        if savedURL == nil {
+        var copy: SavedFile?
+        if file == nil, keepsCopy {
             let png = options.saveToFile && options.format != .png ? nil : exportData
-            if let png = png ?? ImageUtils.encodedData(result.image, format: .png, scale: result.scale),
-               HistoryOriginals(historyDirectory: historyDirectory).save(png, for: recordID) {
-                fileSize = png.count
+            copy = (png ?? ImageUtils.encodedData(result.image, format: .png, scale: result.scale)).flatMap {
+                HistoryOriginals(historyDirectory: historyDirectory).save($0, for: recordID)
             }
         }
-        return CaptureSavedInfo(
-            recordID: recordID,
-            image: result.image,
-            savedURL: savedURL,
-            fileSize: fileSize,
-            thumbnailURL: thumbnailURL,
-            version: version
-        )
+        return CaptureSavedInfo(recordID: recordID, result: result, file: file, copy: copy, thumbnailURL: thumbnailURL)
     }
 
     /// Runs `completion` once every capture taken so far is saved. Returns
@@ -434,14 +425,15 @@ struct CaptureCompletedInfo {
 /// Posted as the object of `.captureSaved`.
 struct CaptureSavedInfo {
     let recordID: UUID
-    let image: CGImage
+    let result: CaptureResult
     /// Nil when "Save to File" is off or the file couldn't be written.
-    let savedURL: URL?
-    /// Of the file, or else of the copy kept in history; 0 without either.
-    let fileSize: Int
+    let file: SavedFile?
+    /// Kept in history when there is no file, unless that failed too.
+    let copy: SavedFile?
     let thumbnailURL: URL?
-    /// Identifies the file at `savedURL` as it was when it was written.
-    var version: CaptureFileVersion?
+
+    /// Of the file or the copy; 0 without either.
+    var size: Int { (file ?? copy)?.size ?? 0 }
 }
 
 extension Notification.Name {

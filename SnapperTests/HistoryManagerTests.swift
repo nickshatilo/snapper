@@ -100,18 +100,27 @@ final class HistoryOriginalsTests: XCTestCase {
 
     // MARK: - Files that are not ours to delete
 
-    func testClearingHistoryLeavesOtherFilesInTheFolderAlone() throws {
+    func testFilesWithoutARecordAreNeitherListedNorDeleted() throws {
         let capture = try addCapture()
+        // The readable one could be from a store that was moved aside.
         let strays = [
             "notes.txt", "report.pdf", "\(UUID().uuidString).pdf", "\(UUID().uuidString.lowercased()).png",
+            "\(UUID().uuidString).png",
         ].map { originals.appendingPathComponent($0) }
-        for url in strays { try Data("mine".utf8).write(to: url) }
+        let png = try Data(contentsOf: original(capture))
+        for url in strays {
+            try png.write(to: url)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 0)], ofItemAtPath: url.path)
+        }
 
+        manager = HistoryManager(storeURL: directory.appendingPathComponent("History.store"))
+        XCTAssertEqual(manager.fetchAll().map(\.id), [capture])
+        manager.deleteOlderThan(days: 1)
         manager.clearAll()
         flushMainQueue()
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: original(capture).path))
-        for url in strays { XCTAssertEqual(try? Data(contentsOf: url), Data("mine".utf8), url.lastPathComponent) }
+        for url in strays { XCTAssertEqual(try? Data(contentsOf: url), png, url.lastPathComponent) }
     }
 
     func testNothingIsWrittenOrDeletedThroughALinkedFolder() throws {
@@ -128,7 +137,7 @@ final class HistoryOriginalsTests: XCTestCase {
         flushMainQueue()
 
         XCTAssertEqual(try? Data(contentsOf: theirs), Data("theirs".utf8))
-        XCTAssertEqual(save(UUID()).fileSize, 0)
+        XCTAssertNil(save(UUID()).copy)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: elsewhere.path).count, 1)
     }
 
@@ -149,9 +158,9 @@ final class HistoryOriginalsTests: XCTestCase {
         XCTAssertEqual(manager.fetchAll().map(\.id), [other])
     }
 
-    // MARK: - Copies and records that lost each other
+    // MARK: - When something goes wrong
 
-    func testUnavailableStoreNeitherDeletesNorLosesCopies() throws {
+    func testUnavailableStoreWritesNoCopiesAndDeletesNone() throws {
         let store = directory.appendingPathComponent("History.store")
         let earlier = try addCapture()
         manager = nil
@@ -159,51 +168,26 @@ final class HistoryOriginalsTests: XCTestCase {
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: store.path) }
 
         manager = HistoryManager(storeURL: store)
-        XCTAssertEqual(manager.fetchAll().count, 0, "history is in memory now")
-        let cleared = try addCapture()
+        XCTAssertFalse(manager.keepsCopies)
+        let id = try addCapture()
+        XCTAssertEqual(manager.fetchAll().map(\.id), [id], "history is in memory now")
+        XCTAssertEqual(try copies(), [earlier])
         manager.clearAll()
-        flushMainQueue()
-        XCTAssertEqual(try copies(), [earlier], "only this session's copies may go, not \(cleared)")
-        let duringOutage = try addCapture()
-        manager.deleteOlderThan(days: 1)
         flushMainQueue()
 
         manager = nil
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: store.path)
         manager = HistoryManager(storeURL: store)
-        XCTAssertEqual(Set(manager.fetchAll().map(\.id)), [earlier, duringOutage])
-        for record in manager.fetchAll() {
-            XCTAssertEqual(ImageUtils.loadImage(at: manager.imageURL(for: record))?.image.width, 8)
-            XCTAssertGreaterThan(record.fileSize, 0)
-        }
-    }
-
-    func testReplacedStoreGetsRecordsForItsReadableCopies() throws {
-        let store = directory.appendingPathComponent("History.store")
-        let old = try addCapture(), recent = try addCapture()
-        try setCopyAge(old, days: 40)
-        let unreadable = UUID()
-        try Data("not a picture".utf8).write(to: original(unreadable))
-        manager = nil
-        for suffix in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: store.path + suffix) }
-        try Data(repeating: 0x42, count: 4096).write(to: store)
-
-        manager = HistoryManager(storeURL: store)
-
-        let records = manager.fetchAll()
-        XCTAssertEqual(records.map(\.id), [recent, old])
-        XCTAssertEqual(records.map(\.width), [8, 8])
-        // Ordinary records again, so retention applies to them by their date.
-        manager.deleteOlderThan(days: 30)
-        flushMainQueue()
-        XCTAssertEqual(try copies(), [recent, unreadable])
+        XCTAssertTrue(manager.keepsCopies)
+        XCTAssertEqual(manager.fetchAll().map(\.id), [earlier])
+        XCTAssertEqual(try copies(), [earlier])
     }
 
     func testCaptureInterruptedBeforeItsRecordWasUpdatedIsRepairedAtLaunch() throws {
         let id = UUID()
         manager.saveCapture(result: result(), recordID: id)
         flushMainQueue()
-        XCTAssertGreaterThan(save(id).fileSize, 0)
+        XCTAssertNotNil(save(id).copy)
         // The app dies here, before `captureSaved`.
         manager = HistoryManager(storeURL: directory.appendingPathComponent("History.store"))
 
@@ -224,13 +208,54 @@ final class HistoryOriginalsTests: XCTestCase {
         manager.captureSaved(written)
 
         XCTAssertEqual(Set(manager.fetchAll().map(\.id)), [listed, removedWhileSaving])
-        XCTAssertEqual(manager.fetchAll().first { $0.id == listed }?.applicationName, "Safari")
+        XCTAssertEqual(manager.fetchAll().map(\.applicationName), ["Safari", "Safari"])
 
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: originals.path)
         manager.clearAll()
         flushMainQueue()
         XCTAssertEqual(try copies(), [])
         XCTAssertTrue(manager.fetchAll().isEmpty)
+    }
+
+    func testCopyThatCannotBeReachedKeepsItsRecord() throws {
+        let id = try addCapture()
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: originals.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: originals.path) }
+
+        manager.delete(recordID: id)
+        flushMainQueue()
+        XCTAssertEqual(manager.fetchAll().map(\.id), [id], "the picture is still there")
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: originals.path)
+        manager.delete(recordID: id)
+        flushMainQueue()
+        XCTAssertTrue(manager.fetchAll().isEmpty)
+        XCTAssertEqual(try copies(), [])
+    }
+
+    func testCopyLeftBehindBySavingToAFileStillGoesWithItsRecord() throws {
+        for permissions in [0o555, 0o000] {
+            let id = try addCapture()
+            let file = directory.appendingPathComponent("saved.png")
+            try Data("the user's".utf8).write(to: file)
+            try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: originals.path)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: originals.path) }
+
+            manager.updateFile(recordID: id, url: file, fileSize: 10)
+            flushMainQueue()
+            manager.delete(recordID: id)
+            flushMainQueue()
+            XCTAssertEqual(manager.fetchAll().map(\.filePath), [file.path], "its copy is still there")
+
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: originals.path)
+            XCTAssertEqual(try copies(), [id])
+            manager = HistoryManager(storeURL: directory.appendingPathComponent("History.store"))
+            manager.delete(recordID: id)
+            flushMainQueue()
+            XCTAssertTrue(manager.fetchAll().isEmpty)
+            XCTAssertEqual(try copies(), [])
+            XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        }
     }
 
     // MARK: - Helpers
@@ -261,7 +286,7 @@ final class HistoryOriginalsTests: XCTestCase {
     private func save(_ id: UUID) -> CaptureSavedInfo {
         CaptureCoordinator.save(
             result(), recordID: id, thumbnail: image, exportData: nil,
-            options: CaptureOptions(saveToFile: false), historyDirectory: directory
+            options: CaptureOptions(saveToFile: false), historyDirectory: directory, keepsCopy: manager.keepsCopies
         )
     }
 

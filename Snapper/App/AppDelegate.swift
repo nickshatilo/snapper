@@ -42,7 +42,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBarController = MenuBarController(appState: appState)
         hotkeyManager = HotkeyManager(appState: appState)
         hotkeyManager?.onBindingsReloaded = { [weak self] in self?.enforceReachability() }
-        captureCoordinator = CaptureCoordinator(appState: appState)
+        let historyManager = HistoryManager()
+        self.historyManager = historyManager
+        captureCoordinator = CaptureCoordinator(appState: appState, keepsHistoryCopies: historyManager.keepsCopies)
 
         // Keep the app reachable even when hotkey permissions are missing.
         if appState.menuBarVisible {
@@ -59,10 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pinnedScreenshotManager = PinnedScreenshotManager(appState: appState)
 
         // History
-        historyManager = HistoryManager()
-        if let historyManager {
-            historyBrowserWindow = HistoryBrowserWindow(historyManager: historyManager)
-        }
+        historyBrowserWindow = HistoryBrowserWindow(historyManager: historyManager)
 
         // Advanced capture modes
         ocrCaptureController = OCRCaptureController()
@@ -100,22 +99,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard AnnotationEditorWindow.closeAllForTermination() else { return .terminateCancel }
         // A capture taken just before quitting may still be being saved.
-        let isWaiting = captureCoordinator?.waitForSaves { [weak self] in
-            // From the run loop, so the question doesn't block the main queue.
-            RunLoop.main.perform(inModes: [.common]) {
-                sender.reply(toApplicationShouldTerminate: self?.confirmQuit() ?? true)
+        let isWaiting = waitForSaves { [self] in
+            // After the history changes those saves have queued, and from the
+            // run loop, so the question doesn't block the main queue.
+            DispatchQueue.main.async {
+                RunLoop.main.perform(inModes: [.common]) {
+                    sender.reply(toApplicationShouldTerminate: self.confirmQuit())
+                }
             }
         }
-        if isWaiting == true { return .terminateLater }
+        if isWaiting { return .terminateLater }
         return confirmQuit() ? .terminateNow : .terminateCancel
+    }
+
+    /// Runs `completion` once nothing is being written any more. Returns
+    /// false, without running it, when nothing is.
+    @MainActor
+    private func waitForSaves(then completion: @escaping () -> Void) -> Bool {
+        let checkAgain = { [self] in
+            if !waitForSaves(then: completion) { completion() }
+        }
+        return captureCoordinator?.waitForSaves(then: checkAgain) == true
+            || quickAccessManager?.waitForSaveAll(then: checkAgain) == true
     }
 
     /// Asks before losing captures that couldn't be written anywhere, e.g. on
     /// a full disk. Usually there are none, and nothing is asked.
     private func confirmQuit() -> Bool {
-        guard let quickAccessManager, let historyManager else { return true }
-        let count = quickAccessManager.capturesOnlyInMemory(besides: historyManager.hasOriginal)
-        guard count > 0 else { return true }
+        guard let count = quickAccessManager?.onlyCopyCount, count > 0 else { return true }
 
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -266,7 +277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                   let historyManager = self?.historyManager else { return }
             MainActor.assumeIsolated { historyManager.captureSaved(info) }
             DispatchQueue.global(qos: .utility).async {
-                historyManager.indexText(in: info.image, for: info.recordID)
+                historyManager.indexText(in: info.result.image, for: info.recordID)
             }
         }
         observerTokens.append(captureSavedToken)
