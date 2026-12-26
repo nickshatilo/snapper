@@ -27,6 +27,12 @@ enum Runner {
         print("Snapper \(snapper.version), macOS \(system)")
         var results: [[String: Any]] = []
         for journey in journeys where names.isEmpty || names.contains(journey.name) {
+            // Everything after this would fail and look like Snapper's fault.
+            guard (try? waitFor("the pilot's permissions", timeout: 10) { Permission.pilotHasItsOwn }) != nil else {
+                results.append(["name": journey.name, "title": journey.title, "passed": false, "failure": Permission.lost])
+                print("\n\(Permission.lost). Stopping before \(journey.name).")
+                break
+            }
             results.append(run(journey, snapper: snapper, folder: folder.appendingPathComponent(journey.name)))
         }
 
