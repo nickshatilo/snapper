@@ -166,6 +166,9 @@ final class EditorWindowTests: XCTestCase {
                                                 color: .orange, strokeWidth: 7, style: .curved))
         tools.rememberStyle(of: TextAnnotation(position: .zero, text: "private sample",
                                                fontName: "Georgia", fontSize: 33, color: .purple))
+        tools.currentTool = .ellipse
+        tools.currentTool = .blur
+        tools.currentTool = .arrow
         EditorStyle(tools).save(to: defaults)
         let restored = ToolManager()
         EditorStyle.restore(into: restored, from: defaults)
@@ -174,6 +177,7 @@ final class EditorWindowTests: XCTestCase {
         XCTAssertEqual(restored.fontName, "Georgia")
         XCTAssertEqual(restored.fontSize, 33)
         XCTAssertEqual(restored.strokeColor, NSColor.purple.usingColorSpace(.sRGB))
+        XCTAssertEqual(ToolGroup.allCases.map(restored.tool(for:)), [.ellipse, .pencil, .blur])
         let data = try XCTUnwrap(defaults.data(forKey: "editor.drawingStyle"))
         XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("private sample"))
     }

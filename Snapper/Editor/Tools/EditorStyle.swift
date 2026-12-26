@@ -10,6 +10,7 @@ struct EditorStyle: Codable, Equatable {
     let fontName: String
     let arrowStyle: ArrowStyle
     let counterStyle: CounterStyle
+    let groupTools: [ToolType]?
 
     init(_ tools: ToolManager) {
         let color = tools.strokeColor.usingColorSpace(.sRGB) ?? .red
@@ -23,6 +24,7 @@ struct EditorStyle: Codable, Equatable {
         fontSize = tools.fontSize
         arrowStyle = tools.arrowStyle
         counterStyle = tools.counterStyle
+        groupTools = ToolGroup.allCases.map(tools.tool(for:))
     }
 
     func save(to defaults: UserDefaults = .standard) {
@@ -41,6 +43,7 @@ struct EditorStyle: Codable, Equatable {
         tools.fontSize = min(TextAnnotation.sizeRange.upperBound, max(TextAnnotation.sizeRange.lowerBound, style.fontSize))
         tools.arrowStyle = style.arrowStyle
         tools.counterStyle = style.counterStyle
+        tools.restoreGroupTools(style.groupTools ?? [])
     }
 }
 

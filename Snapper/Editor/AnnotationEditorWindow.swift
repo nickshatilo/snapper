@@ -40,7 +40,6 @@ final class AnnotationEditorWindow: NSObject, NSWindowDelegate {
         // double-releases the window during close.
         window.isReleasedWhenClosed = false
         window.setContentSize(NSSize(width: max(720, targetWidth), height: max(520, targetHeight)))
-        window.minSize = NSSize(width: 600, height: 400)
         window.center()
         self.window = window
         self.canvasState = canvasState
@@ -125,6 +124,11 @@ final class AnnotationEditorWindow: NSObject, NSWindowDelegate {
 private final class EditorWindow: NSWindow {
     weak var document: CanvasState?
     weak var tools: ToolManager?
+
+    override func resignKey() {
+        super.resignKey()
+        document?.openGroup = nil
+    }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard let state = document, event.modifierFlags.contains(.command),

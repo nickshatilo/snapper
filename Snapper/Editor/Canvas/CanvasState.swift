@@ -22,6 +22,7 @@ final class CanvasState {
     @ObservationIgnored var changeZoom: ((EditorCommand) -> Void)?
     var controlsHidden = false
     var showCommands = false
+    var openGroup: ToolGroup?
     var isInteracting = false
     var resizingFontSize: CGFloat?
     var presentation = PresentationFrame()

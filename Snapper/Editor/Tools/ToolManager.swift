@@ -2,7 +2,13 @@ import AppKit
 
 @Observable
 final class ToolManager {
-    var currentTool: ToolType = .textSelect
+    var currentTool: ToolType = .textSelect {
+        didSet {
+            // However a tool was chosen, its group's button shows it next.
+            if let group = ToolGroup.containing(currentTool) { groupTools[group] = currentTool }
+        }
+    }
+    private(set) var groupTools: [ToolGroup: ToolType] = [:]
     var strokeColor: NSColor = .systemRed {
         didSet {
             // Keep fill color in sync with stroke hue when fill is enabled.
@@ -35,6 +41,14 @@ final class ToolManager {
     private var activeAnnotation: (any Annotation)?
     private var dragStartPoint: NSPoint?
     private var pencilPoints: [NSPoint] = []
+
+    func tool(for group: ToolGroup) -> ToolType { groupTools[group] ?? group.tools[0] }
+
+    func restoreGroupTools(_ tools: [ToolType]) {
+        for tool in tools {
+            if let group = ToolGroup.containing(tool) { groupTools[group] = tool }
+        }
+    }
 
     /// Next counter number, derived from the counters currently on the canvas
     /// so undo/delete of a counter is reflected in the next one placed.
