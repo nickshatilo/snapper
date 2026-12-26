@@ -52,7 +52,6 @@ extension Journey {
         let wrong = before.wrongCells(in: inside(placed), of: placed, scale: stage.scale, origin: CGPoint(x: area.minX - page.minX, y: area.minY - page.minY))
         try expect(wrong == 0, "The pin doesn't show the capture: \(wrong) of its squares have the wrong colour")
 
-        // At once, as somebody shutting down does.
         try expect(snapper.quit(), "Snapper didn't quit")
         try snapper.start()
         do { try waitFor("the pin to return", timeout: 10) { pin() != nil } } catch {
