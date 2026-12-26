@@ -79,5 +79,43 @@ final class ImageFileTests: XCTestCase {
         ] {
             XCTAssertEqual(EditorExporter.suggestedName(for: URL(fileURLWithPath: "/x/" + original)), suggested)
         }
+        XCTAssertEqual(EditorExporter.suggestedName(for: URL(fileURLWithPath: "/x/cutout.heic"), hasAlpha: true), "cutout edited.png")
+    }
+
+    func testRetinaNamesSetTheScaleUnlessTheFileDoes() throws {
+        let image = EditorFixTests.Bitmap(width: 8, height: 8).image()
+        func open(_ name: String, _ properties: [CFString: Any] = [:]) throws -> CGFloat {
+            let url = folder.appendingPathComponent(name)
+            try FileManager.default.moveItem(at: write(image, as: .png, properties), to: url)
+            return try ImageFile.load(url).scale
+        }
+        XCTAssertEqual(try open("icon@2x.png"), 2)
+        XCTAssertEqual(try open("icon@3x.png"), 3)
+        XCTAssertEqual(try open("icon.png"), 1)
+        XCTAssertEqual(try open("print@2x.png", [kCGImagePropertyDPIWidth: 216, kCGImagePropertyDPIHeight: 216]), 3)
+        XCTAssertEqual(EditorExporter.suggestedName(for: URL(fileURLWithPath: "/x/icon@2x.png")), "icon edited@2x.png")
+    }
+
+    func testRefusesFilesThatWereCutShort() throws {
+        let bitmap = EditorFixTests.Bitmap(width: 200, height: 150)
+        for x in 0..<20 {
+            bitmap.fill(CGRect(x: x * 10, y: x * 7, width: 60, height: 40), r: CGFloat(x) / 20, g: 0.5, b: 1 - CGFloat(x) / 20)
+        }
+        // Drawn without transparency, which BMP and JPEG can't hold.
+        for type in [UTType.png, .jpeg, .tiff, .gif, .bmp] {
+            let url = try write(bitmap.image(), as: type)
+            let whole = try Data(contentsOf: url)
+            XCTAssertNoThrow(try ImageFile.load(url), type.identifier)
+            try (whole + Data(repeating: 65, count: 500)).write(to: url)
+            XCTAssertNoThrow(try ImageFile.load(url), "\(type.identifier) with something after it")
+            for part in [0.95, 0.6, 0.3] {
+                try whole.prefix(Int(Double(whole.count) * part)).write(to: url)
+                XCTAssertThrowsError(try ImageFile.load(url), "\(part) of \(type.identifier)")
+            }
+            if type == .jpeg {
+                try whole.dropLast(2).write(to: url)
+                XCTAssertNoThrow(try ImageFile.load(url), "Only the end marker is missing")
+            }
+        }
     }
 }
