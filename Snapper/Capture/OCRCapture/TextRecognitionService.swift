@@ -9,13 +9,13 @@ struct OCRTextBlock: Identifiable, Hashable {
 
 enum TextRecognitionService {
     private static let maximumDimension = 4800
-    /// Vision scales its input down to look for text. On a larger image that is
-    /// mostly empty, such as a Retina display with one column of text, it can
-    /// miss every line, so read at most this many pixels a side at a time.
-    private static let tileSize = 2000
+    /// Vision scales its input down to look for text. From about 1440 pixels a
+    /// side it can garble small text, or miss every line of a mostly empty
+    /// image, so read at most this many pixels a side at a time.
+    private static let tileSize = 1400
     /// Context past each cut. A word up to twice this wide is whole in the tile
-    /// that contains its centre.
-    private static let tileMargin = 260
+    /// that contains its centre; wider ones are read again by themselves.
+    private static let tileMargin = 160
 
     static func recognizeTextBlocks(in image: CGImage) async throws -> [OCRTextBlock] {
         try Task.checkCancellation()
@@ -25,60 +25,102 @@ enum TextRecognitionService {
         }
 
         let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-        // Tiles cut words wider than their margins, such as long URLs, so also
-        // read the whole image for those. A long page has no cuts across its
-        // lines, and is too tall to read at once.
-        let areas = cores[0].width < bounds.width && image.height <= maximumDimension ? [bounds] + cores : cores
-        var results = [[OCRTextBlock]](repeating: [], count: areas.count)
-        try await withThrowingTaskGroup(of: (Int, [OCRTextBlock]).self) { group in
-            func read(_ index: Int) {
-                group.addTask {
-                    try Task.checkCancellation()
-                    return (index, try autoreleasepool {
-                        let area = areas[index]
-                        guard area == bounds else { return try recognizeTile(area, of: image, bounds: bounds) }
-                        return try recognizeStrip(image).filter { $0.imageRect.width > CGFloat(2 * tileMargin) }
-                    })
-                }
-            }
-            // Two at a time: faster than one, without holding a CPU core per
-            // tile of a long page.
-            var next = min(2, areas.count)
-            (0..<next).forEach(read)
-            while let (index, words) = try await group.next() {
-                results[index] = words
-                if next < areas.count {
-                    read(next)
-                    next += 1
-                }
-            }
+        let tiles = try await readTwoAtATime(cores) { try recognizeTile($0, of: image, bounds: bounds) }
+        // Tiles cut words wider than their margins, such as long URLs. The
+        // pieces say where such a word is, so read it again by itself.
+        let longWords = joinPieces(tiles.flatMap(\.pieces)).filter { $0.width > CGFloat(2 * tileMargin) }
+        let whole = try await readTwoAtATime(longWords) { rect in
+            try recognizeWords(in: rect.insetBy(dx: -2 * rect.height, dy: -2 * rect.height), of: image, bounds: bounds)
+                .filter { $0.imageRect.width > CGFloat(2 * tileMargin) && covers($0.imageRect, rect) }
         }
 
         // Neighbouring tiles can place the same word a few pixels apart, so
-        // each accepts a little past its core. Keep one reading of each word.
-        var blocks: [OCRTextBlock] = []
-        for (index, words) in results.enumerated() {
-            let earlier = blocks.filter { areas[index].intersects(topDown($0, in: bounds)) }
-            blocks += words.filter { word in !earlier.contains { covers($0.imageRect, word.imageRect) } }
+        // each accepts a little past its core. Keep one reading of each word,
+        // and the whole one of a word that was cut.
+        var blocks = whole.flatMap { $0 }
+        for (core, tile) in zip(cores, tiles) {
+            let earlier = blocks.filter { core.intersects(flipped($0.imageRect, in: bounds)) }
+            blocks += tile.words.filter { word in !earlier.contains { covers($0.imageRect, word.imageRect) } }
         }
         return lines(from: blocks).flatMap { $0 }
     }
 
-    /// The words whose centres are in `core`, positioned in the whole image.
-    private static func recognizeTile(_ core: CGRect, of image: CGImage, bounds: CGRect) throws -> [OCRTextBlock] {
+    /// Two at a time: faster than one, without holding a CPU core per tile of
+    /// a long page.
+    private static func readTwoAtATime<Reading: Sendable>(
+        _ areas: [CGRect], _ read: @escaping @Sendable (CGRect) throws -> Reading
+    ) async throws -> [Reading] {
+        var results = [Reading?](repeating: nil, count: areas.count)
+        try await withThrowingTaskGroup(of: (Int, Reading).self) { group in
+            func start(_ index: Int) {
+                let area = areas[index]
+                group.addTask {
+                    try Task.checkCancellation()
+                    return (index, try autoreleasepool { try read(area) })
+                }
+            }
+            var next = min(2, areas.count)
+            (0..<next).forEach(start)
+            while let (index, reading) = try await group.next() {
+                results[index] = reading
+                if next < areas.count {
+                    start(next)
+                    next += 1
+                }
+            }
+        }
+        return results.compactMap { $0 }
+    }
+
+    /// The words whose centres are in `core`, and the boxes of long ones that
+    /// run into a side where the image goes on.
+    private static func recognizeTile(
+        _ core: CGRect, of image: CGImage, bounds: CGRect
+    ) throws -> (words: [OCRTextBlock], pieces: [CGRect]) {
         let margin = CGFloat(tileMargin)
         let crop = core.insetBy(dx: -margin, dy: -margin).intersection(bounds)
-        guard let tile = image.cropping(to: crop) else { throw CaptureError.cropFailed }
+        let words = try recognizeWords(in: flipped(crop, in: bounds), of: image, bounds: bounds)
+        // At least a margin's width is left of a word too wide for its tile,
+        // and Vision may have split that. Shorter ones are whole next door.
+        // Vision leaves out a letter that is cut in half, so allow for one.
+        let pieces = words.map(\.imageRect).filter { rect in
+            rect.width > margin / 2
+                && ((crop.minX > 0 && rect.minX < crop.minX + rect.height)
+                    || (crop.maxX < bounds.width && rect.maxX > crop.maxX - rect.height))
+        }
+        return (words.filter {
+            let box = flipped($0.imageRect, in: bounds)
+            return core.insetBy(dx: -8, dy: -8).contains(CGPoint(x: box.midX, y: box.midY))
+        }, pieces)
+    }
 
+    /// Reads one part, given like the words' boxes counting up from the bottom.
+    private static func recognizeWords(in rect: CGRect, of image: CGImage, bounds: CGRect) throws -> [OCRTextBlock] {
         // CGImage crops count down from the top. Vision and the editor count
         // up from the bottom of their respective images.
-        return try recognizeStrip(tile).map { word in
+        let crop = flipped(rect, in: bounds).integral.intersection(bounds)
+        guard let part = image.cropping(to: crop) else { throw CaptureError.cropFailed }
+        return try recognizeStrip(part).map { word in
             let rect = word.imageRect.offsetBy(dx: crop.minX, dy: bounds.height - crop.maxY)
             return OCRTextBlock(text: word.text, imageRect: rect)
-        }.filter {
-            let box = topDown($0, in: bounds)
-            return core.insetBy(dx: -8, dy: -8).contains(CGPoint(x: box.midX, y: box.midY))
         }
+    }
+
+    /// Puts together the pieces of cut words. Tiles overlap, so the pieces of
+    /// one word do too.
+    static func joinPieces(_ pieces: [CGRect]) -> [CGRect] {
+        var words: [CGRect] = []
+        for piece in pieces.sorted(by: { $0.minX < $1.minX }) {
+            if let index = words.firstIndex(where: { word in
+                let shared = min(word.maxY, piece.maxY) - max(word.minY, piece.minY)
+                return word.maxX > piece.minX && shared > min(word.height, piece.height) / 2
+            }) {
+                words[index] = words[index].union(piece)
+            } else {
+                words.append(piece)
+            }
+        }
+        return words
     }
 
     /// Splits an image into equal parts that fit in `tileSize` together with
@@ -98,10 +140,10 @@ enum TextRecognitionService {
         }
     }
 
-    /// The block's box counting down from the top, like the tiles.
-    private static func topDown(_ block: OCRTextBlock, in bounds: CGRect) -> CGRect {
-        let rect = block.imageRect
-        return CGRect(x: rect.minX, y: bounds.height - rect.maxY, width: rect.width, height: rect.height)
+    /// Turns a box that counts up from the bottom into one that counts down
+    /// from the top, like the tiles, or back.
+    private static func flipped(_ rect: CGRect, in bounds: CGRect) -> CGRect {
+        CGRect(x: rect.minX, y: bounds.height - rect.maxY, width: rect.width, height: rect.height)
     }
 
     /// Whether the two boxes are readings of the same word.
