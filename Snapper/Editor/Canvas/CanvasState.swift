@@ -37,6 +37,8 @@ final class CanvasState {
     /// Exports carry it so an annotated capture keeps the point size of the
     /// original instead of pasting or opening at twice the size.
     let sourceScale: CGFloat
+    /// The file this image was opened from. Saving asks before replacing it.
+    let sourceURL: URL?
     /// Content at the last save or copy, initially the unedited capture.
     private(set) var savedRevision = 0
     private var exportedPreview: (revision: Int, rect: CGRect)?
@@ -56,7 +58,8 @@ final class CanvasState {
         return true
     }
 
-    init(image: CGImage, scale: CGFloat = 1) {
+    init(image: CGImage, scale: CGFloat = 1, source: URL? = nil) {
+        self.sourceURL = source
         self.baseImage = image
         self.isOCRProcessing = false
         self.sourceScale = scale.isFinite ? max(scale, 1) : 1

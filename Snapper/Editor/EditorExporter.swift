@@ -38,12 +38,16 @@ enum EditorExporter {
 
     /// Saves over the file this document was last saved to, or to a new file
     /// in the user's save folder the first time. The original capture file is
-    /// never touched. Returns false (after alerting) if nothing was written.
+    /// never touched. An image opened from disk asks where to go the first
+    /// time. Returns false if nothing was written.
     @MainActor
     @discardableResult
     static func save(_ state: CanvasState, options: CaptureOptions) -> Bool {
         // Commit an in-progress inline text edit so the export matches the screen.
         state.commitPendingEdits()
+        if state.sourceURL != nil, state.lastSavedURL == nil {
+            return saveAs(state, jpegQuality: options.jpegQuality)
+        }
         guard let image = state.renderFinalImage() else {
             showSaveFailedAlert("Couldn't render the annotated image.")
             return false
@@ -92,6 +96,10 @@ enum EditorExporter {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png, .jpeg, .tiff]
         panel.nameFieldStringValue = "Annotated Screenshot.png"
+        if let source = state.sourceURL {
+            panel.directoryURL = source.deletingLastPathComponent()
+            panel.nameFieldStringValue = suggestedName(for: source)
+        }
         guard panel.runModal() == .OK, let url = panel.url else { return false }
         let chosenFormat = format(forPathExtension: url.pathExtension)
         guard write(image, to: url, format: chosenFormat, jpegQuality: jpegQuality, state: state) else {
@@ -99,6 +107,20 @@ enum EditorExporter {
             return false
         }
         return true
+    }
+
+    /// A name beside the original that isn't the original, in a format Snapper
+    /// can write.
+    static func suggestedName(for source: URL) -> String {
+        let original = source.pathExtension.lowercased()
+        let pathExtension: String
+        switch original {
+        case "jpg", "jpeg", "tif", "tiff": pathExtension = original
+        // A photo as PNG would be many times larger.
+        case "heic", "heif": pathExtension = "jpg"
+        default: pathExtension = "png"
+        }
+        return source.deletingPathExtension().lastPathComponent + " edited." + pathExtension
     }
 
     /// Writes `image` and, on success, makes `url` the document's file.

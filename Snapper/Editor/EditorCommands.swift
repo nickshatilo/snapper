@@ -3,7 +3,7 @@ import SwiftUI
 enum EditorCommand: Hashable {
     case tool(ToolType)
     case smartRedact, presentation, frameSettings, step, duplicate, delete, controls
-    case undo, redo, copy, save, saveAs, applyCrop, bringForward, zoomIn, zoomOut, zoomFit, zoomActual
+    case undo, redo, copy, save, saveAs, openImage, applyCrop, bringForward, zoomIn, zoomOut, zoomFit, zoomActual
 
     var info: (title: String, icon: String, shortcut: String) {
         switch self {
@@ -26,6 +26,7 @@ enum EditorCommand: Hashable {
         case .copy: return ("Copy image", "doc.on.doc", "⌘C")
         case .save: return ("Save", "square.and.arrow.down", "⌘S")
         case .saveAs: return ("Save as…", "folder", "⇧⌘S")
+        case .openImage: return ("Open image…", "photo.badge.plus", "⌘O")
         }
     }
 
@@ -41,7 +42,7 @@ enum EditorCommand: Hashable {
         list += ToolType.allCases.map { .tool($0) }
         if state.undoManager.canUndo { list.append(.undo) }
         if state.undoManager.canRedo { list.append(.redo) }
-        return list + [.zoomIn, .zoomOut, .zoomFit, .zoomActual, .controls, .copy, .save, .saveAs]
+        return list + [.zoomIn, .zoomOut, .zoomFit, .zoomActual, .controls, .copy, .save, .saveAs, .openImage]
     }
 }
 

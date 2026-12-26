@@ -52,6 +52,7 @@ final class MenuBarMenu: NSMenu {
 
         addItem(NSMenuItem.separator())
 
+        addItem(makeItem("Open Image...", action: #selector(openImage)))
         // History & Settings deliberately have no key equivalents: equivalents
         // in a status-item menu only fire while the menu is open, so showing
         // them would advertise shortcuts that don't work.
@@ -122,6 +123,10 @@ final class MenuBarMenu: NSMenu {
 
     @objc private func toggleDesktopIcons() {
         DesktopIconsHelper.toggle()
+    }
+
+    @objc private func openImage() {
+        AnnotationEditorWindow.chooseImages()
     }
 
     @objc private func showHistory() {

@@ -97,6 +97,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         enforceReachability()
     }
 
+    /// Finder's Open With, and files dropped on the app's icon.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        AnnotationEditorWindow.openFiles(urls)
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         AnnotationEditorWindow.closeAllForTermination() ? .terminateNow : .terminateCancel
     }

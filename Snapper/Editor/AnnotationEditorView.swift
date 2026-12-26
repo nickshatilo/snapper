@@ -6,6 +6,7 @@ struct AnnotationEditorView: View {
     let styleDefaults: UserDefaults
     @State private var showsFrame = false
     @State private var showsRedaction = false
+    @State private var isDropTarget = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let footerHeight: CGFloat = 64
 
@@ -44,6 +45,24 @@ struct AnnotationEditorView: View {
                 EditorCommands(commands: EditorCommand.available(in: canvasState), perform: perform, dismiss: closeCommands)
             }
         }
+        .overlay {
+            if isDropTarget {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Color("AccentColor"), lineWidth: 3)
+                    .overlay {
+                        Label("Open in a new editor", systemImage: "photo.badge.plus")
+                            .font(.callout.weight(.medium))
+                            .padding(.horizontal, 14).padding(.vertical, 9)
+                            .background(.regularMaterial, in: Capsule())
+                    }
+                    .padding(6)
+                    .allowsHitTesting(false)
+            }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            AnnotationEditorWindow.openFiles(urls)
+            return urls.contains(where: \.isFileURL)
+        } isTargeted: { isDropTarget = $0 }
         .ignoresSafeArea(.container, edges: .top)
         // The window takes its smallest size from here, plus its title bar.
         .frame(minWidth: 600, minHeight: 368)
@@ -60,8 +79,9 @@ struct AnnotationEditorView: View {
 
     private var header: some View {
         HStack(spacing: 5) {
-            Text(canvasState.lastSavedURL?.lastPathComponent ?? "Screenshot")
+            Text((canvasState.lastSavedURL ?? canvasState.sourceURL)?.lastPathComponent ?? "Screenshot")
                 .font(.headline).lineLimit(1).truncationMode(.middle)
+                .layoutPriority(-1)
             Spacer(minLength: 4)
             headerButton(.undo).disabled(!canvasState.undoManager.canUndo)
             headerButton(.redo).disabled(!canvasState.undoManager.canRedo)
@@ -248,6 +268,7 @@ struct AnnotationEditorView: View {
         case .copy: EditorExporter.copyToClipboard(canvasState, screen: NSApp.keyWindow?.screen)
         case .save: EditorExporter.save(canvasState, options: AnnotationEditorWindow.saveOptionsProvider?() ?? CaptureOptions())
         case .saveAs: EditorExporter.saveAs(canvasState, jpegQuality: AnnotationEditorWindow.saveOptionsProvider?().jpegQuality ?? 0.9)
+        case .openImage: AnnotationEditorWindow.chooseImages()
         }
     }
 }
