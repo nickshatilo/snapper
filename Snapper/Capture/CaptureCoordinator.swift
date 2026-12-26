@@ -268,9 +268,8 @@ final class CaptureCoordinator {
             if pasteboard.changeCount == changeCount {
                 PasteboardHelper.copyImage(encoded, to: pasteboard)
             }
-            if options.saveToFile {
-                exportData = encoded.data(for: options.format)
-            }
+            // Without a file, history keeps a PNG.
+            exportData = encoded.data(for: options.saveToFile ? options.format : .png)
         }
         // Scroll sessions release the reservation when the control panel closes.
         if result.mode != .scroll { appState.isCapturing = false }
@@ -289,6 +288,9 @@ final class CaptureCoordinator {
                 MainActor.assumeIsolated {
                     self.notificationCenter.post(name: .captureSaved, object: saved)
                     guard options.saveToFile, saved.savedURL == nil else {
+                        if saved.savedURL == nil, saved.fileSize == 0 {
+                            PasteboardHelper.showStatus("Couldn’t keep a copy in History", systemImage: "exclamationmark.triangle")
+                        }
                         self.saveDidFinish()
                         return
                     }
@@ -298,7 +300,8 @@ final class CaptureCoordinator {
         }
     }
 
-    /// Writes the screenshot file and the history thumbnail. Call off the main thread.
+    /// Writes the screenshot file and the history thumbnail, and a full-size
+    /// copy for history when there is no file. Call off the main thread.
     static func save(
         _ result: CaptureResult,
         recordID: UUID,
@@ -334,6 +337,13 @@ final class CaptureCoordinator {
                 } else {
                     try? FileManager.default.removeItem(at: url)
                 }
+            }
+        }
+        if savedURL == nil {
+            let png = options.saveToFile && options.format != .png ? nil : exportData
+            if let png = png ?? ImageUtils.encodedData(result.image, format: .png, scale: result.scale),
+               HistoryManager.saveOriginal(png, for: recordID, in: historyDirectory) {
+                fileSize = png.count
             }
         }
         return CaptureSavedInfo(
@@ -418,6 +428,7 @@ struct CaptureSavedInfo {
     let image: CGImage
     /// Nil when "Save to File" is off or the file couldn't be written.
     let savedURL: URL?
+    /// Of the file, or else of the copy kept in history; 0 without either.
     let fileSize: Int
     let thumbnailURL: URL?
 }

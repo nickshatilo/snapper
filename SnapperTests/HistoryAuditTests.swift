@@ -154,7 +154,7 @@ final class HistoryAuditTests: XCTestCase {
             XCTAssertNil(HistoryManager.managedThumbnail(for: record, in: directory))
             XCTAssertEqual(try Data(contentsOf: export), data)
         }
-        HistoryManager.removeThumbnail(at: directory)
+        HistoryManager.removeManagedFile(at: directory)
         XCTAssertEqual(try Data(contentsOf: export), data)
     }
 

@@ -76,12 +76,58 @@ final class CaptureSaveTests: XCTestCase {
         await waitForSaves()
     }
 
+    func testCaptureWithoutAFileCanBeReopenedFromHistoryAfterQuitting() async throws {
+        let store = directory.appendingPathComponent("History.store")
+        var history: HistoryManager? = HistoryManager(storeURL: store)
+        let tokens = [
+            center.addObserver(forName: .captureCompleted, object: nil, queue: nil) {
+                guard let info = $0.object as? CaptureCompletedInfo else { return }
+                history?.saveCapture(result: info.result, recordID: info.recordID)
+            },
+            center.addObserver(forName: .captureSaved, object: nil, queue: nil) { notification in
+                guard let info = notification.object as? CaptureSavedInfo else { return }
+                MainActor.assumeIsolated { history?.captureSaved(info) }
+            },
+        ]
+        defer { tokens.forEach(center.removeObserver) }
+
+        await coordinator.finishCapture(result: result(scale: 2), options: options(saveToFile: false))
+        await waitForSaves()
+        history = nil
+
+        let reopened = HistoryManager(storeURL: store)
+        let record = try XCTUnwrap(reopened.fetchAll().first)
+        XCTAssertEqual(record.filePath, "")
+        XCTAssertGreaterThan(record.fileSize, 0)
+        let loaded = try XCTUnwrap(ImageUtils.loadImage(at: reopened.imageURL(for: record)))
+        XCTAssertEqual(loaded.image.width, 40)
+        XCTAssertEqual(loaded.scale, 2)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: saves.path), [])
+    }
+
+    func testCaptureThatCannotBeSavedIsKeptInHistory() throws {
+        var options = options()
+        options.format = .jpeg
+        options.saveDirectory = directory.appendingPathComponent("missing")
+        let id = UUID()
+
+        let saved = CaptureCoordinator.save(
+            result(), recordID: id, thumbnail: nil, exportData: nil, options: options, historyDirectory: directory
+        )
+
+        XCTAssertNil(saved.savedURL)
+        XCTAssertGreaterThan(saved.fileSize, 0)
+        let history = HistoryManager(storeURL: directory.appendingPathComponent("History.store"))
+        let record = CaptureRecord(id: id, captureType: "area", width: 40, height: 30, filePath: "")
+        XCTAssertEqual(ImageUtils.loadImage(at: history.imageURL(for: record))?.image.width, 40)
+    }
+
     // MARK: - Helpers
 
-    private func result() -> CaptureResult {
+    private func result(scale: CGFloat = 1) -> CaptureResult {
         CaptureResult(
             image: image, mode: .area, timestamp: Date(), sourceRect: .zero,
-            windowName: nil, applicationName: nil, scale: 1
+            windowName: nil, applicationName: nil, scale: scale
         )
     }
 
