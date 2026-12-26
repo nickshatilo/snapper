@@ -40,4 +40,13 @@ final class CaptureRecord {
         self.ocrText = ocrText
         self.applicationName = applicationName
     }
+
+    /// An identical record that isn't in a store.
+    func copy() -> CaptureRecord {
+        CaptureRecord(
+            id: id, timestamp: timestamp, captureType: captureType, width: width, height: height,
+            filePath: filePath, thumbnailPath: thumbnailPath, fileSize: fileSize, tags: tags,
+            ocrText: ocrText, applicationName: applicationName
+        )
+    }
 }

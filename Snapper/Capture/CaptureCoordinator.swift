@@ -313,7 +313,10 @@ final class CaptureCoordinator {
         options: CaptureOptions,
         historyDirectory: URL
     ) -> CaptureSavedInfo {
+        // First, so a capture that a crash leaves with only its copy has one.
+        let thumbnailURL = thumbnail.flatMap { HistoryManager.saveThumbnail($0, for: recordID, in: historyDirectory) }
         var savedURL: URL?
+        var version: CaptureFileVersion?
         var fileSize = 0
         if options.saveToFile {
             let filename = FileNameGenerator.generate(
@@ -340,12 +343,14 @@ final class CaptureCoordinator {
                 } else {
                     try? FileManager.default.removeItem(at: url)
                 }
+                // Now, before anything else can appear at this path.
+                version = savedURL.flatMap(CaptureFileVersion.init)
             }
         }
         if savedURL == nil {
             let png = options.saveToFile && options.format != .png ? nil : exportData
             if let png = png ?? ImageUtils.encodedData(result.image, format: .png, scale: result.scale),
-               HistoryManager.saveOriginal(png, for: recordID, in: historyDirectory) {
+               HistoryOriginals(historyDirectory: historyDirectory).save(png, for: recordID) {
                 fileSize = png.count
             }
         }
@@ -354,7 +359,8 @@ final class CaptureCoordinator {
             image: result.image,
             savedURL: savedURL,
             fileSize: fileSize,
-            thumbnailURL: thumbnail.flatMap { HistoryManager.saveThumbnail($0, for: recordID, in: historyDirectory) }
+            thumbnailURL: thumbnailURL,
+            version: version
         )
     }
 
@@ -434,6 +440,8 @@ struct CaptureSavedInfo {
     /// Of the file, or else of the copy kept in history; 0 without either.
     let fileSize: Int
     let thumbnailURL: URL?
+    /// Identifies the file at `savedURL` as it was when it was written.
+    var version: CaptureFileVersion?
 }
 
 extension Notification.Name {
