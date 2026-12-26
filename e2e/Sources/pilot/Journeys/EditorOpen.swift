@@ -118,6 +118,8 @@ extension Journey {
 
         try Shell.run("/usr/bin/open", ["-a", snapper.url.path, file("notes.txt").path])
         _ = try snapper.wait(for: "“notes.txt” isn’t an image Snapper can open", timeout: 10)
+        // The message ignores clicks while it fades in.
+        Input.pause(0.5)
         try snapper.wait(for: "OK", role: kAXButtonRole).click()
         try waitFor("the message to close") { snapper.find("“notes.txt” isn’t an image Snapper can open") == nil }
         try expect(snapper.find("notes.txt", role: kAXWindowRole) == nil, "A text file opened in an editor")
