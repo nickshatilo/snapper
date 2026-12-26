@@ -43,6 +43,12 @@ final class Stage {
         note(String(format: "%@: %.0f ms", name, seconds * 1000))
     }
 
+    /// Records a number that isn't a time.
+    func record(_ name: String, _ value: Double, unit: String) {
+        timings["\(name) (\(unit))"] = value
+        note(String(format: "%@: %.0f %@", name, value, unit))
+    }
+
     /// Opens the test page, or a page of text, and waits until it is in front.
     func openPage(_ frame: CGRect, text: [String] = []) throws {
         let page = Process()
