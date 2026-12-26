@@ -129,8 +129,12 @@ final class AreaSelectorWindowController {
     private var lastArea: CGRect?
     private var earlyKeys: EarlyKeys?
     private var isTakingSnapshot = false
-    /// Return came while the snapshot was still being taken.
-    private var repeatsWhenReady = false
+    /// Set when Return came while the snapshot was still being taken: how
+    /// often anything had been pressed by then.
+    private var pressesAtReturn: [UInt32]?
+    /// How long after the shortcut such a Return still counts. Longer than the
+    /// keys are held, because Snapper has taken it and it must do something.
+    private static let patience: TimeInterval = 5
     private var displayBounds = CGRect.null
     private let completion: (AreaSelectionResult?) -> Void
     /// Screen contents captured before the overlays appear: drawn as the frozen
@@ -163,7 +167,7 @@ final class AreaSelectorWindowController {
         frozenSnapshot = nil
         installKeyMonitor()
         lastArea = offersLastArea ? LastArea.load()?.rect(on: LastArea.Screen.connected) : nil
-        repeatsWhenReady = false
+        pressesAtReturn = nil
 
         guard freezeScreen || showMagnifier else {
             presentOverlays(showMagnifier: showMagnifier)
@@ -194,8 +198,8 @@ final class AreaSelectorWindowController {
             guard let self, !self.didFinish, !self.didClose else { return }
             self.isTakingSnapshot = false
             self.frozenSnapshot = snapshots.flatMap { self.makeFrozenSnapshot(from: $0) }
-            // After a long wait, Return was no longer meant for this.
-            if self.repeatsWhenReady, ProcessInfo.processInfo.systemUptime - start < EarlyKeys.limit {
+            // Anything pressed since says that they have moved on.
+            if self.pressesAtReturn == Self.presses(), ProcessInfo.processInfo.systemUptime - start < Self.patience {
                 self.repeatLastArea()
             } else {
                 self.presentOverlays(showMagnifier: showMagnifier)
@@ -345,11 +349,18 @@ final class AreaSelectorWindowController {
     private func repeatLastArea() {
         guard let lastArea, !didFinish else { return }
         guard !isTakingSnapshot else {
-            repeatsWhenReady = true
+            pressesAtReturn = Self.presses()
             return
         }
         UserDefaults.standard.set(true, forKey: Constants.Keys.hasRepeatedArea)
         select(lastArea)
+    }
+
+    /// How often a key or mouse button has been pressed, in any app.
+    private static func presses() -> [UInt32] {
+        [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].map {
+            CGEventSource.counterForEventType(.combinedSessionState, eventType: $0)
+        }
     }
 
     private func installMouseMonitor() {
