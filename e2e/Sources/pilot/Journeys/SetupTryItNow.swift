@@ -29,7 +29,10 @@ extension Journey {
             x: setup.minX.rounded() - 30, y: setup.minY.rounded() - 30, width: setup.width.rounded() + 60, height: setup.height.rounded() + 60
         )
         let area = page.insetBy(dx: 21, dy: 23)
-        func setupIsOnScreen() -> Bool { snapper.windows.contains { $0.frame == setup } }
+        // A relaunch can place it a point higher or lower.
+        func setupIsOnScreen() -> Bool {
+            snapper.windows.contains { $0.frame.insetBy(dx: -3, dy: -3).contains(setup) && setup.insetBy(dx: -3, dy: -3).contains($0.frame) }
+        }
         func selectorIsOpen() -> Bool {
             snapper.windows.contains { $0.frame.width >= NSScreen.screens[0].frame.width && $0.layer > 1000 }
         }
