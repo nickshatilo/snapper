@@ -193,15 +193,16 @@ final class QuickAccessManager {
             startingDrag = nil
             return false
         }
-        // Nothing is on disk yet, so whoever asks would wait for all of it.
-        if pendingSaves[capture.recordID] != nil { drag.startWriting() }
         startingDrag = (drag, item)
         return true
     }
 
     private func startDrag() {
         setUse(.drag, true)
-        if let drag = startingDrag?.drag, !drags.contains(where: { $0 === drag }) { drags.append(drag) }
+        guard let drag = startingDrag?.drag else { return }
+        if !drags.contains(where: { $0 === drag }) { drags.append(drag) }
+        // Nothing is on disk yet, so whoever asks would wait for all of it.
+        if pendingSaves[drag.recordID] != nil { drag.startWriting() }
     }
 
     private func endDrag(_ operation: NSDragOperation) {
