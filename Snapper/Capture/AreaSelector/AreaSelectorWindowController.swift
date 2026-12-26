@@ -103,6 +103,14 @@ struct AreaDrag {
 }
 
 final class AreaSelectorWindowController {
+    /// A mouse press on the open area. Every move counts from where it began,
+    /// so an edge that hit its limit waits for the pointer to come back.
+    private struct Grab {
+        let grip: AreaFrame.Grip
+        let start: CGPoint
+        let original: AreaFrame
+    }
+
     private var overlayWindows: [NSWindow] = []
     private var overlayViews: [AreaSelectorOverlayView] = []
     private var overlayScreenFrames: [ObjectIdentifier: CGRect] = [:]
@@ -114,6 +122,9 @@ final class AreaSelectorWindowController {
     /// for a selector that has already been torn down.
     private var didClose = false
     private var drag: AreaDrag?
+    /// The area held open by Option, until it is captured or cancelled.
+    private var area: AreaFrame?
+    private var grab: Grab?
     private var displayBounds = CGRect.null
     private let completion: (AreaSelectionResult?) -> Void
     /// Screen contents captured before the overlays appear: drawn as the frozen
@@ -220,11 +231,15 @@ final class AreaSelectorWindowController {
         for window in overlayWindows {
             window.close()
         }
+        // The hand or resize cursor belongs to the area that was open.
+        if area != nil { NSCursor.arrow.set() }
         overlayWindows.removeAll()
         overlayViews.removeAll()
         overlayScreenFrames.removeAll()
         overlayScreenScales.removeAll()
         drag = nil
+        area = nil
+        grab = nil
         displayBounds = .null
         frozenSnapshot = nil
     }
@@ -232,23 +247,48 @@ final class AreaSelectorWindowController {
     private func installKeyMonitor() {
         guard localKeyMonitor == nil else { return }
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
-            guard let self else { return event }
+            guard let self, !self.didFinish else { return event }
             if event.keyCode == 49, self.drag != nil { // Space
                 self.drag?.moving = event.type == .keyDown
                 return nil
             }
             if event.type == .keyDown, event.keyCode == 53 { // Escape
-                let discardedAnySelection = self.overlayViews.reduce(false) { partialResult, overlayView in
-                    overlayView.clearSelection() || partialResult
-                }
-                self.drag = nil
-                if !discardedAnySelection {
+                if self.drag != nil, self.area == nil {
+                    self.drag = nil
+                    self.updateSelectionAcrossOverlays()
+                } else {
                     self.finish(with: nil)
                 }
                 return nil
             }
+            if event.type == .keyDown, self.area != nil {
+                return self.adjust(with: event) ? nil : event
+            }
             return event
         }
+    }
+
+    /// Return captures the open area, arrow keys move it and Option with an
+    /// arrow key resizes it. Returns whether the key was one of these.
+    private func adjust(with event: NSEvent) -> Bool {
+        let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
+        let offset: CGPoint
+        switch event.keyCode {
+        case 36, 76:
+            if let area, drag == nil, grab == nil, !event.isARepeat { select(area.rect) }
+            return true
+        case 123: offset = CGPoint(x: -step, y: 0)
+        case 124: offset = CGPoint(x: step, y: 0)
+        case 125: offset = CGPoint(x: 0, y: -step)
+        case 126: offset = CGPoint(x: 0, y: step)
+        default: return false
+        }
+        guard drag == nil, grab == nil else { return true }
+        // Resizing keeps the top left corner where it is.
+        let grip = event.modifierFlags.contains(.option) ? AreaFrame.Grip(x: 1, y: -1) : AreaFrame.Grip()
+        area = area?.dragged(grip, by: offset, within: displayBounds)
+        updateSelectionAcrossOverlays()
+        return true
     }
 
     private func installMouseMonitor() {
@@ -265,45 +305,100 @@ final class AreaSelectorWindowController {
     }
 
     private func handleMouseEvent(_ event: NSEvent) -> Bool {
-        guard isOverlayEvent(event) else { return false }
+        guard isOverlayEvent(event), !didFinish else { return false }
         let screenPoint = screenPoint(for: event)
 
         switch event.type {
         case .leftMouseDown:
+            if let area, let grip = area.grip(at: screenPoint) {
+                grab = Grab(grip: grip, start: screenPoint, original: area)
+                updateCursor(at: screenPoint)
+                return true
+            }
             drag = AreaDrag(start: screenPoint)
             updateSelectionAcrossOverlays()
             updateMagnifierAcrossOverlays(at: screenPoint)
             return true
         case .leftMouseDragged:
+            if let grab {
+                let offset = CGPoint(x: screenPoint.x - grab.start.x, y: screenPoint.y - grab.start.y)
+                area = grab.original.dragged(grab.grip, by: offset, within: displayBounds)
+                updateSelectionAcrossOverlays()
+                updateMagnifierAcrossOverlays(at: grab.grip.resizes ? screenPoint : nil)
+                return true
+            }
             guard drag != nil else { return true }
             drag?.update(to: screenPoint, within: displayBounds)
             updateSelectionAcrossOverlays()
             updateMagnifierAcrossOverlays(at: screenPoint)
             return true
         case .leftMouseUp:
+            if let grab {
+                self.grab = nil
+                updateMagnifierAcrossOverlays(at: nil)
+                updateCursor(at: screenPoint)
+                if event.clickCount == 2, let area, area == grab.original { select(area.rect) }
+                return true
+            }
             guard var completed = drag else { return true }
             completed.update(to: screenPoint, within: displayBounds)
-            let selectedRect = completed.rect
             drag = nil
-            clearSelectionAcrossOverlays()
 
-            if selectedRect.width > 5, selectedRect.height > 5 {
-                let frozenImage = freezeScreen
-                    ? frozenSnapshot?.image(for: selectedRect, retinaScale: retinaScale)
-                    : nil
-                finish(with: AreaSelectionResult(
-                    rect: selectedRect,
-                    frozenImage: frozenImage,
-                    frozenWindows: frozenWindows,
-                    focusRestorer: focusRestorer
-                ))
+            if AreaFrame.isLargeEnough(completed.rect) {
+                // Drawing again while adjusting replaces the open area.
+                if area == nil, !event.modifierFlags.contains(.option) {
+                    clearSelectionAcrossOverlays()
+                    select(completed.rect)
+                    return true
+                }
+                area = AreaFrame(rect: completed.rect)
+            }
+            updateSelectionAcrossOverlays()
+            if area != nil {
+                updateMagnifierAcrossOverlays(at: nil)
+                updateCursor(at: screenPoint)
             }
             return true
         case .mouseMoved:
-            updateMagnifierAcrossOverlays(at: screenPoint)
+            if area == nil {
+                updateMagnifierAcrossOverlays(at: screenPoint)
+            } else {
+                updateCursor(at: screenPoint)
+            }
             return true
         default:
             return false
+        }
+    }
+
+    private func select(_ rect: CGRect) {
+        let frozenImage = freezeScreen ? frozenSnapshot?.image(for: rect, retinaScale: retinaScale) : nil
+        finish(with: AreaSelectionResult(
+            rect: rect,
+            frozenImage: frozenImage,
+            frozenWindows: frozenWindows,
+            focusRestorer: focusRestorer
+        ))
+    }
+
+    /// Shows what a press at `screenPoint` would do to the open area.
+    private func updateCursor(at screenPoint: CGPoint) {
+        guard let grip = grab?.grip ?? area?.grip(at: screenPoint) else { return NSCursor.crosshair.set() }
+        guard grip.resizes else { return (grab == nil ? NSCursor.openHand : .closedHand).set() }
+        if #available(macOS 15, *) {
+            let position: NSCursor.FrameResizePosition = switch (grip.x, grip.y) {
+            case (-1, -1): .bottomLeft
+            case (-1, 1): .topLeft
+            case (1, -1): .bottomRight
+            case (1, 1): .topRight
+            case (-1, _): .left
+            case (1, _): .right
+            case (_, -1): .bottom
+            default: .top
+            }
+            NSCursor.frameResize(position: position, directions: .all).set()
+        } else {
+            (grip.y == 0 ? NSCursor.resizeLeftRight : grip.x == 0 ? .resizeUpDown : .crosshair).set()
         }
     }
 
@@ -320,10 +415,13 @@ final class AreaSelectorWindowController {
     }
 
     private func updateSelectionAcrossOverlays() {
-        guard let globalRect = drag?.rect else {
+        // A click beside the open area leaves it as it is.
+        let drawn = drag.map(\.rect).flatMap { area == nil || AreaFrame.isLargeEnough($0) ? $0 : nil }
+        guard let globalRect = drawn ?? area?.rect else {
             clearSelectionAcrossOverlays()
             return
         }
+        let hint = area != nil && drawn == nil ? "Arrow keys move it, Return captures" : nil
         let globalScale = retinaScale ? max(1.0, overlayViews.compactMap { overlayView in
             let overlayID = ObjectIdentifier(overlayView)
             guard let screenFrame = overlayScreenFrames[overlayID],
@@ -346,7 +444,7 @@ final class AreaSelectorWindowController {
                 width: globalRect.width,
                 height: globalRect.height
             ).intersection(overlayView.bounds)
-            overlayView.setSelectionRect(localRect.isNull ? nil : localRect, pixelSize: pixelSize)
+            overlayView.setSelectionRect(localRect.isNull ? nil : localRect, pixelSize: pixelSize, hint: hint)
         }
     }
 
@@ -356,10 +454,10 @@ final class AreaSelectorWindowController {
         }
     }
 
-    private func updateMagnifierAcrossOverlays(at screenPoint: NSPoint) {
+    private func updateMagnifierAcrossOverlays(at screenPoint: NSPoint?) {
         for overlayView in overlayViews {
             guard let screenFrame = overlayScreenFrames[ObjectIdentifier(overlayView)] else { continue }
-            overlayView.setMagnifierPointInScreen(screenFrame.contains(screenPoint) ? screenPoint : nil)
+            overlayView.setMagnifierPointInScreen(screenPoint.flatMap { screenFrame.contains($0) ? $0 : nil })
         }
     }
 
