@@ -18,6 +18,13 @@ let journeys: [Journey] = [
     .pinsClickThrough,
     .editorTools,
     .editorOpen,
+    .firstLaunch,
+    .history,
+    .quitKeepsCaptures,
+    .quitAsksFirst,
+    .update,
+    .updateInApp,
+    .speedAndLongUse,
 ]
 
 let arguments = Array(CommandLine.arguments.dropFirst())
