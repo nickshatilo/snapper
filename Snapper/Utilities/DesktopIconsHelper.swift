@@ -36,8 +36,13 @@ enum DesktopIconsHelper {
         }
         if new.createDesktop != old.createDesktop {
             set(new.createDesktop, for: "CreateDesktop", in: finder)
-            // Finder reads this one only at launch.
-            restartFinder()
+            // Finder reads this one only at launch. An organisation can lock it,
+            // and then a restart would close windows for nothing.
+            if readSettings().createDesktop { restartFinder() }
+        }
+        guard readSettings().iconsVisible != new.iconsVisible else { return }
+        DispatchQueue.main.async {
+            PasteboardHelper.showStatus("Couldn’t change desktop icons", systemImage: "exclamationmark.triangle")
         }
     }
 
