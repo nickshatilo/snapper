@@ -17,6 +17,7 @@ final class Stage {
     private(set) var log: [String] = []
     private(set) var timings: [String: Double] = [:]
     private var pages: [Process] = []
+    private var endings: [() -> Void] = []
     private let started = Date()
 
     init(snapper: Snapper, folder: URL) throws {
@@ -70,10 +71,16 @@ final class Stage {
     func nextSavedFile(after earlier: [URL], timeout: Double = 10) throws -> URL {
         var file: URL?
         try waitFor("a saved capture", timeout: timeout) {
-            file = self.savedFiles.first { !earlier.contains($0) && Pixels(file: $0) != nil }
+            file = self.savedFiles.first { !earlier.contains($0) && Self.isComplete($0) && Pixels(file: $0) != nil }
             return file != nil
         }
         return file!
+    }
+
+    /// Half a PNG still decodes, with its missing rows blank, so look for its end.
+    private static func isComplete(_ file: URL) -> Bool {
+        guard file.pathExtension == "png" else { return true }
+        return (try? Data(contentsOf: file))?.suffix(8).prefix(4) == Data("IEND".utf8)
     }
 
     /// Fails unless the image is exactly the page at `origin`.
@@ -91,7 +98,11 @@ final class Stage {
         throw Failure("\(what) has \(wrong) of \(pixels.width * pixels.height) pixels wrong")
     }
 
+    /// Runs after the failure picture is taken, unlike a journey's `defer`.
+    func whenDone(_ action: @escaping () -> Void) { endings.append(action) }
+
     func close() {
+        endings.forEach { $0() }
         pages.forEach { $0.terminate() }
         snapper.kill()
     }
