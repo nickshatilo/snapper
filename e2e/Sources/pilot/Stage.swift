@@ -26,7 +26,10 @@ final class Stage {
         try FileManager.default.createDirectory(at: captures, withIntermediateDirectories: true)
     }
 
-    var settings: [String: Any] { ["hasLaunchedBefore": true, "saveDirectory": captures.path] }
+    /// The updater's question on the second launch would cover other journeys.
+    var settings: [String: Any] {
+        ["hasLaunchedBefore": true, "saveDirectory": captures.path, "SUEnableAutomaticChecks": false]
+    }
     var scale: Int { Int(NSScreen.screens[0].backingScaleFactor) }
 
     func note(_ line: String) {
@@ -38,6 +41,12 @@ final class Stage {
     func time(_ name: String, _ seconds: Double) {
         timings[name] = seconds
         note(String(format: "%@: %.0f ms", name, seconds * 1000))
+    }
+
+    /// Records a number that isn't a time.
+    func record(_ name: String, _ value: Double, unit: String) {
+        timings["\(name) (\(unit))"] = value
+        note(String(format: "%@: %.0f %@", name, value, unit))
     }
 
     /// Opens the test page, or a page of text, and waits until it is in front.

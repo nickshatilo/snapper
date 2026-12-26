@@ -1,7 +1,18 @@
 import AppKit
 
 setvbuf(stdout, nil, _IOLBF, 0)
-let journeys: [Journey] = [.areaCapture, .areaCaptureLive, .shortcuts]
+let journeys: [Journey] = [
+    .areaCapture,
+    .areaCaptureLive,
+    .shortcuts,
+    .firstLaunch,
+    .history,
+    .quitKeepsCaptures,
+    .quitAsksFirst,
+    .update,
+    .updateInApp,
+    .speedAndLongUse,
+]
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 switch arguments.first {
