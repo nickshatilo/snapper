@@ -42,6 +42,22 @@ Drag the thumbnail into a chat, pin it above your windows, or click it to edit. 
 | ![Crop handles around a mountain peak with the surrounding sky dimmed](docs/screenshots/crop.webp) | ![Capture History showing six screenshots and a search field](website/public/app/history.webp) |
 | Drag inside the frame to move it. Press Return to apply. | Search by app, filename or words in the image. |
 
+## Automate it
+
+Open these links from a script, a launcher or a web page. Each does what its shortcut does.
+
+| Link | What it does |
+| --- | --- |
+| `snapper://capture/area` | Select an area. |
+| `snapper://capture/window` | Click a window. |
+| `snapper://capture/scroll` | Select a scrolling pane. |
+| `snapper://capture/text` | Copy text from an area. |
+| `snapper://capture/screen` | Capture all displays after a 3-second countdown. |
+| `snapper://capture/timer?seconds=5` | The same, after 3 to 60 seconds. |
+| `snapper://history`, `snapper://settings` | Open that window. |
+
+Links always count down before a full screen capture, because any web page can open one. **Escape** cancels it.
+
 Text recognition and history stay on your Mac. To hide sensitive details, use **Solid cover** and review the exported image. The original capture and its history entry can still contain the text.
 
 <details>

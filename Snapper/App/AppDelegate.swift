@@ -94,6 +94,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         hotkeyManager?.start()
         enforceReachability()
+        Automation.shared.start(appState: appState)
+    }
+
+    /// snapper:// links.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        Automation.shared.open(urls)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
