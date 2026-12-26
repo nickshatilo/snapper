@@ -17,39 +17,37 @@ struct LastArea: Codable, Equatable {
         }
     }
 
-    /// The display holding most of the area.
     private let screenID: String
-    /// Counts down from that display's top left corner, so the area moves with
+    /// Counts down from the display's top left corner, so the area moves with
     /// the display when the arrangement changes.
     private let area: CGRect
 
+    /// Nil for an area across displays, which belongs to none of them.
     init?(_ rect: CGRect, on screens: [Screen]) {
-        func share(_ screen: Screen) -> CGFloat {
-            let part = screen.frame.intersection(rect)
-            return part.width * part.height
-        }
-        guard let screen = screens.max(by: { share($0) < share($1) }), share(screen) > 0 else { return nil }
+        guard let screen = screens.first(where: { Self.fits(rect, in: $0) }) else { return nil }
         screenID = screen.id
         area = CGRect(x: rect.minX - screen.frame.minX, y: screen.frame.maxY - rect.maxY, width: rect.width, height: rect.height)
     }
 
-    /// Where the area is now, or nil when its display isn't connected or part
-    /// of it would be off the screens.
+    /// Where the area is now, or nil when its display isn't connected or has
+    /// become too small for it.
     func rect(on screens: [Screen]) -> CGRect? {
         guard let screen = screens.first(where: { $0.id == screenID }) else { return nil }
         let rect = CGRect(x: screen.frame.minX + area.minX, y: screen.frame.maxY - area.maxY, width: area.width, height: area.height)
-        let covered = screens.reduce(CGFloat(0)) { sum, screen in
-            let part = screen.frame.intersection(rect)
-            return sum + part.width * part.height
-        }
-        return covered >= rect.width * rect.height - 0.5 ? rect : nil
+        return Self.fits(rect, in: screen) ? rect : nil
+    }
+
+    private static func fits(_ rect: CGRect, in screen: Screen) -> Bool {
+        // Adding and subtracting positions may round a little.
+        screen.frame.insetBy(dx: -0.01, dy: -0.01).contains(rect)
     }
 
     static func load(from defaults: UserDefaults = .standard) -> LastArea? {
         defaults.data(forKey: Constants.Keys.lastArea).flatMap { try? JSONDecoder().decode(LastArea.self, from: $0) }
     }
 
-    func save(to defaults: UserDefaults = .standard) {
-        defaults.set(try? JSONEncoder().encode(self), forKey: Constants.Keys.lastArea)
+    /// Nil forgets the area before, which is no longer the last one.
+    static func save(_ lastArea: LastArea?, to defaults: UserDefaults = .standard) {
+        defaults.set(lastArea.flatMap { try? JSONEncoder().encode($0) }, forKey: Constants.Keys.lastArea)
     }
 }

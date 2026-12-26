@@ -3,7 +3,7 @@ import XCTest
 
 final class AreaSelectorTests: XCTestCase {
     /// Two displays side by side, the left one with a negative origin.
-    private let displays = CGRect(x: -100, y: 0, width: 300, height: 200)
+    private let displays = [CGRect(x: -100, y: 0, width: 100, height: 200), CGRect(x: 0, y: 0, width: 200, height: 200)]
     private let frame = AreaFrame(rect: CGRect(x: 20, y: 40, width: 100, height: 60))
 
     func testPressingTheFrameTakesHoldOfItsSidesOrItsMiddle() {
@@ -40,11 +40,71 @@ final class AreaSelectorTests: XCTestCase {
         XCTAssertEqual(restored.rect(on: [laptop, screen("monitor", -1600, 0, 1600, 900)]),
                        CGRect(x: -1500, y: 500, width: 300, height: 200), "It moves with its display")
         XCTAssertNil(restored.rect(on: [laptop]))
-        XCTAssertNil(restored.rect(on: [laptop, screen("monitor", 1000, 100, 350, 900)]))
+        XCTAssertNil(
+            restored.rect(on: [laptop, screen("monitor", 1000, 100, 350, 900), screen("third", 1350, 100, 900, 900)]),
+            "It must not reach onto a neighbour when its own display gets smaller"
+        )
+        XCTAssertNil(LastArea(CGRect(x: 900, y: 200, width: 400, height: 100), on: [laptop, monitor]))
+    }
 
-        let across = try XCTUnwrap(LastArea(CGRect(x: 900, y: 200, width: 400, height: 100), on: [laptop, monitor]))
-        XCTAssertNotNil(across.rect(on: [laptop, monitor]))
-        XCTAssertNil(across.rect(on: [monitor]))
+    func testAnOpenAreaNeverLeavesTheDisplays() throws {
+        // Nothing is above the short display on the right.
+        let uneven = [CGRect(x: 0, y: 0, width: 1000, height: 800), CGRect(x: 1000, y: 0, width: 600, height: 400)]
+        let tall = AreaFrame(rect: CGRect(x: 850, y: 700, width: 100, height: 60))
+        XCTAssertEqual(tall.dragged(.init(), by: CGPoint(x: 160, y: 0), within: uneven).rect,
+                       CGRect(x: 994, y: 700, width: 100, height: 60))
+        XCTAssertEqual(tall.dragged(.init(), by: CGPoint(x: 500, y: 0), within: uneven).rect,
+                       CGRect(x: 1350, y: 394, width: 100, height: 60), "The short display is nearer now")
+
+        let across = AreaFrame(rect: CGRect(x: 900, y: 500, width: 400, height: 200))
+        let narrow = across.dragged(.init(x: -1), by: CGPoint(x: 300, y: 0), within: uneven).rect
+        XCTAssertEqual(narrow, CGRect(x: 994, y: 500, width: 306, height: 200))
+        XCTAssertEqual(AreaFrame.visiblePart(of: narrow, on: uneven), CGRect(x: 994, y: 500, width: 6, height: 200))
+        XCTAssertNil(AreaFrame.visiblePart(of: CGRect(x: 1100, y: 500, width: 50, height: 50), on: uneven))
+    }
+
+    @MainActor
+    func testKeysHeldWhileFreezingAreAlwaysGivenBack() {
+        var held: Set<EarlyKeys.Key> = [], enterIsDown = false
+        func keys(limit: TimeInterval = 60) -> EarlyKeys {
+            EarlyKeys(limit: limit, isEnterDown: { enterIsDown }, hold: { key, _ in
+                held.insert(key)
+                return { held.remove(key) }
+            }, pressed: { _ in })
+        }
+        func wait(_ seconds: TimeInterval) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+
+        var early: EarlyKeys? = keys()
+        XCTAssertEqual(held, [.enter, .escape])
+        early?.release()
+        XCTAssertEqual(held, [])
+
+        early = keys()
+        early = nil
+        XCTAssertEqual(held, [], "Closing the selector gives them back")
+
+        early = keys(limit: 0.05)
+        wait(0.2)
+        XCTAssertEqual(held, [], "A slow freeze gives them back")
+
+        // Return still down from the palette counts from its release.
+        enterIsDown = true
+        early = keys()
+        wait(0.05)
+        XCTAssertEqual(held, [.escape])
+        enterIsDown = false
+        wait(0.05)
+        XCTAssertEqual(held, [.enter, .escape])
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        XCTAssertEqual(held, [], "Snapper has the keyboard now")
+
+        enterIsDown = true
+        early = keys(limit: 0.05)
+        wait(0.2)
+        enterIsDown = false
+        wait(0.05)
+        XCTAssertEqual(held, [], "Nothing is taken after the limit")
+        withExtendedLifetime(early) {}
     }
 
     func testFullScreenCaptureUsesTheDisplayTheMouseIsOn() {
@@ -57,16 +117,30 @@ final class AreaSelectorTests: XCTestCase {
         XCTAssertNil(ScreenCaptureService.displayIndex(at: .zero, in: []))
     }
 
-    func testAnUpdateKeepsAllDisplaysForPeopleWhoHadThem() {
-        for (usedBefore, expected) in [(true, true), (false, false)] {
+    func testAnUpdateKeepsAllDisplaysForPeopleWhoHadThem() throws {
+        func captureAllDisplays(_ setUp: (UserDefaults, URL) throws -> Void) throws -> Bool {
             let suite = "AreaSelectorTests.\(UUID().uuidString)"
-            let defaults = UserDefaults(suiteName: suite)!
-            defer { defaults.removePersistentDomain(forName: suite) }
-            if usedBefore { defaults.set(true, forKey: Constants.Keys.hasLaunchedBefore) }
-            XCTAssertEqual(AppState(defaults: defaults).captureAllDisplays, expected)
-            // The next launch comes after setup.
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            let history = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+            try FileManager.default.createDirectory(at: history, withIntermediateDirectories: true)
+            defer {
+                defaults.removePersistentDomain(forName: suite)
+                try? FileManager.default.removeItem(at: history)
+            }
+            try setUp(defaults, history)
+            let first = AppState(defaults: defaults, historyDirectory: history).captureAllDisplays
+            // By the next launch, a new user has finished setup and has a store.
             defaults.set(true, forKey: Constants.Keys.hasLaunchedBefore)
-            XCTAssertEqual(AppState(defaults: defaults).captureAllDisplays, expected)
+            try Data().write(to: history.appendingPathComponent("History.store"))
+            XCTAssertEqual(AppState(defaults: defaults, historyDirectory: history).captureAllDisplays, first)
+            return first
         }
+        XCTAssertFalse(try captureAllDisplays { _, _ in })
+        XCTAssertTrue(try captureAllDisplays { defaults, _ in defaults.set(true, forKey: Constants.Keys.hasLaunchedBefore) })
+        // They closed the welcome window without finishing it.
+        XCTAssertTrue(try captureAllDisplays { defaults, _ in defaults.set(false, forKey: Constants.Keys.freezeScreen) })
+        XCTAssertTrue(try captureAllDisplays { _, history in
+            try Data().write(to: history.appendingPathComponent("History.store"))
+        })
     }
 }

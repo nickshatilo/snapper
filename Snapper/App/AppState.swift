@@ -106,7 +106,7 @@ final class AppState {
         }
     }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, historyDirectory: URL = Constants.App.historyDirectory) {
         self.defaults = defaults
 
         self.isFirstRun = !defaults.bool(forKey: Constants.Keys.hasLaunchedBefore)
@@ -148,8 +148,11 @@ final class AppState {
         } else {
             // An update must not leave displays out of the captures of people
             // who are used to having them all: what is missing can't be added
-            // later. Stored now, because after setup a new user looks the same.
-            let usedBefore = defaults.bool(forKey: Constants.Keys.hasLaunchedBefore)
+            // later. They may never have finished setup, but every launch made
+            // a History store. Stored now, before this one makes its own.
+            let usedBefore = Constants.Keys.olderSettings.contains { defaults.object(forKey: $0) != nil }
+                || ((try? FileManager.default.contentsOfDirectory(atPath: historyDirectory.path)) ?? [])
+                    .contains { $0.hasPrefix("History.store") }
             self.captureAllDisplays = usedBefore
             defaults.set(usedBefore, forKey: Constants.Keys.captureAllDisplays)
         }

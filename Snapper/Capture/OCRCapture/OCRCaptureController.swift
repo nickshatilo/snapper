@@ -27,7 +27,8 @@ final class OCRCaptureController {
         case failed, empty, clipboardChanged, copy(String)
 
         init(text: String?, initialChangeCount: Int, currentChangeCount: Int) {
-            guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+            // Never trimmed: spaces in a code can be part of it.
+            guard let text else {
                 self = .failed
                 return
             }

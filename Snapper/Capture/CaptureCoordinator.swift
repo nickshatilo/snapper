@@ -161,6 +161,7 @@ final class CaptureCoordinator {
             let rect = selection.rect
             // Convert on the main thread; the task below runs off it.
             let cgRect = CoordinateSpace.appKitToCG(rect)
+            let lastArea = LastArea(rect, on: LastArea.Screen.connected)
 
             Task {
                 do {
@@ -176,6 +177,7 @@ final class CaptureCoordinator {
                             showsCursor: options.includeCursor
                         )
                     }
+                    LastArea.save(lastArea)
                     let result = CaptureResult(
                         image: image,
                         mode: .area,
@@ -197,7 +199,8 @@ final class CaptureCoordinator {
             freezeScreen: options.freezeScreen,
             showMagnifier: options.showMagnifier,
             retinaScale: options.retina2x,
-            showsCursor: options.includeCursor
+            showsCursor: options.includeCursor,
+            offersLastArea: true
         )
     }
 
