@@ -25,4 +25,16 @@ final class SetupProgressTests: XCTestCase {
         progress.accessibilityGranted = true
         XCTAssertNil(progress.missingPermission(hasShortcut: true))
     }
+
+    func testLosingScreenRecordingWinsOverAnEarlierCapture() throws {
+        let progress = SetupProgress(defaults: try XCTUnwrap(UserDefaults(suiteName: "SetupProgressTests-\(UUID().uuidString)")))
+        progress.screenCaptureGranted = true
+        let bitmap = EditorFixTests.Bitmap(width: 2, height: 2)
+        progress.capture = bitmap.image()
+        progress.accessibilityGranted = false
+        XCTAssertNotNil(progress.capture)
+        progress.screenCaptureGranted = false
+        XCTAssertNil(progress.capture)
+        XCTAssertEqual(progress.missingPermission(hasShortcut: true), .screenRecording)
+    }
 }

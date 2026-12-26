@@ -33,10 +33,10 @@ struct OnboardingView: View {
         }
         .padding(26)
         .frame(width: 510, height: 416, alignment: .topLeading)
-        .task(id: progress.step) {
+        .task {
+            // Until setup closes, because permissions can also be taken away.
             while !Task.isCancelled {
                 progress.refreshPermissions()
-                if progress.accessibilityGranted && progress.screenCaptureGranted { break }
                 try? await Task.sleep(for: .seconds(1.5))
             }
         }
@@ -58,7 +58,9 @@ struct OnboardingView: View {
         switch progress.step {
         case .permissions: return "Set up Snapper"
         case .shortcuts: return "Your shortcuts"
-        case .tryIt: return progress.capture == nil ? "Try it now" : "You’re all set"
+        case .tryIt:
+            guard progress.capture != nil else { return "Try it now" }
+            return progress.missingPermission(hasShortcut: areaShortcut != nil) == nil ? "You’re all set" : "Almost there"
         }
     }
 

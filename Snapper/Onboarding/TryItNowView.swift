@@ -92,7 +92,7 @@ struct TryItNowView: View {
                 .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.7), lineWidth: 1.5) }
                 .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
                 .frame(maxWidth: 300, maxHeight: 128)
-            if progress.accessibilityGranted {
+            if progress.missingPermission(hasShortcut: shortcut != nil) == nil {
                 Text("It’s waiting in the \(corner.displayName.lowercased()) corner of your screen.\nClick it to edit, or drag it into any app.")
                     .foregroundStyle(.secondary)
             } else {

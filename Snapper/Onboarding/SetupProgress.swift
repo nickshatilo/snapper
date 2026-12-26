@@ -19,7 +19,12 @@ final class SetupProgress {
         didSet { defaults.set(step.rawValue, forKey: Self.stepKey) }
     }
     var accessibilityGranted = false
-    var screenCaptureGranted = false
+    var screenCaptureGranted = false {
+        didSet {
+            // An earlier capture no longer shows that everything works.
+            if !screenCaptureGranted, capture != nil { capture = nil }
+        }
+    }
     /// macOS can keep telling a running app "no" after someone said yes, so
     /// from here on offer to reopen Snapper.
     var askedForScreenRecording = false
