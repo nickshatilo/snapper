@@ -39,6 +39,11 @@ final class QuickAccessManager {
     /// When each thumbnail closes, unless it is used before.
     @ObservationIgnored private var closeTimes: [UUID: TimeInterval] = [:]
     @ObservationIgnored private var uses: Set<Use> = []
+    /// Drags out whose temporary file an app may still read.
+    @ObservationIgnored private var drags: [CaptureDrag] = []
+    @ObservationIgnored private var startingDrag: (drag: CaptureDrag, item: NSPasteboardItem)?
+    /// Long enough to finish and send a form or a message.
+    private static let dragLifetime: TimeInterval = 60 * 60
     /// Stands still while the Mac sleeps.
     @ObservationIgnored private let now: () -> TimeInterval
     private let thumbnailWidth: CGFloat = 240
@@ -171,6 +176,56 @@ final class QuickAccessManager {
         scheduleAutoClose()
     }
 
+    // MARK: Dragging out
+
+    /// Gets a drag of the capture ready. Returns false if there is nothing
+    /// left to drag.
+    func prepareDrag(_ capture: QuickAccessCapture) -> Bool {
+        drags.removeAll(where: \.isExpired)
+        // The view may still hold the capture as it was before its save ended.
+        let capture = captures.first { $0.id == capture.id } ?? capture
+        let format = appState.imageFormat
+        let drag = drags.first { $0.recordID == capture.recordID && $0.format == format }
+            ?? CaptureDrag(capture, format: format, quality: appState.jpegQuality) { [weak self] in
+                self?.captures.first { $0.id == capture.id }
+            }
+        guard let item = drag.pasteboardItem() else {
+            startingDrag = nil
+            return false
+        }
+        startingDrag = (drag, item)
+        return true
+    }
+
+    private func startDrag() {
+        setUse(.drag, true)
+        guard let drag = startingDrag?.drag else { return }
+        if !drags.contains(where: { $0 === drag }) { drags.append(drag) }
+        // Nothing is on disk yet, so whoever asks would wait for all of it.
+        if pendingSaves[drag.recordID] != nil { drag.startWriting() }
+    }
+
+    private func endDrag(_ operation: NSDragOperation) {
+        setUse(.drag, false)
+        guard let drag = startingDrag?.drag else { return }
+        startingDrag = nil
+        if !operation.isEmpty {
+            drag.expire(after: Self.dragLifetime)
+        } else if !drag.wasDropped {
+            drag.expire()
+        }
+    }
+
+    /// Call before quitting.
+    func expireDrags() {
+        drags.forEach { $0.expire() }
+        try? FileManager.default.removeItem(at: CaptureDrag.folder)
+    }
+
+    private func expireDrags(of recordID: UUID) {
+        for drag in drags where drag.recordID == recordID { drag.expire() }
+    }
+
     func addCapture(_ info: CaptureCompletedInfo) {
         let thumbnail = info.thumbnail ?? info.result.image
         let capture = QuickAccessCapture(
@@ -266,6 +321,7 @@ final class QuickAccessManager {
         guard !isSavingAll, let oldest = captures.last(where: \.isOnlyCopy) else { return }
         removeCapture(oldest.id)
         pendingSaves[oldest.recordID]?.dismissed = nil
+        expireDrags(of: oldest.recordID)
         NotificationCenter.default.post(name: .deleteHistoryRecord, object: oldest.recordID)
     }
 
@@ -311,6 +367,7 @@ final class QuickAccessManager {
                 return
             }
             self?.removeCapture(capture.id)
+            self?.expireDrags(of: capture.recordID)
             NotificationCenter.default.post(name: .deleteHistoryRecord, object: capture.recordID)
         }
     }
@@ -440,7 +497,9 @@ final class QuickAccessManager {
 
             let contentView = QuickAccessOverlayView(manager: self, thumbnailWidth: thumbnailWidth)
             let hostingView = QuickAccessHostingView(rootView: contentView)
-            hostingView.onDragChange = { [weak self] in self?.setUse(.drag, $0) }
+            hostingView.dragItem = { [weak self] in self?.startingDrag?.item }
+            hostingView.onDragStart = { [weak self] in self?.startDrag() }
+            hostingView.onDragEnd = { [weak self] in self?.endDrag($0) }
             panel.contentView = hostingView
             panel.onKeyChange = { [weak self] isKey in
                 self?.hasKeyboard = isKey

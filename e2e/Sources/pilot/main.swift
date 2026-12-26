@@ -25,6 +25,11 @@ let journeys: [Journey] = [
     .update,
     .updateInApp,
     .speedAndLongUse,
+    .editAndSave,
+    .dragOutSaved,
+    .dragOutUnsaved,
+    .twentyFiveCaptures,
+    .pins,
 ]
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -41,6 +46,8 @@ case "below" where arguments.count == 3:
         frame: CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3]),
         file: URL(fileURLWithPath: arguments[2])
     )
+case "drop" where arguments.count == 2, "drop-pictures" where arguments.count == 2:
+    DropTarget.run(folder: URL(fileURLWithPath: arguments[1]), takesFiles: arguments[0] == "drop")
 case "list":
     for journey in journeys { print("\(journey.name)\t\(journey.title)") }
 case "run":

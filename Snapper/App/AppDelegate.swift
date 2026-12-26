@@ -58,6 +58,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Overlay & Pinned
         quickAccessManager = QuickAccessManager(appState: appState)
+        // A crash leaves the files of earlier drags behind.
+        quickAccessManager?.expireDrags()
         pinnedScreenshotManager = PinnedScreenshotManager(appState: appState)
 
         // History
@@ -152,6 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         appState.flushDefaults()
         pinnedScreenshotManager?.flushPendingPersist()
+        quickAccessManager?.expireDrags()
     }
 
     private func applyHistoryRetention() {

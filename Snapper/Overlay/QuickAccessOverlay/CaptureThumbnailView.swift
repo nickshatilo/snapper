@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct CaptureThumbnailView: View {
     let capture: QuickAccessCapture
@@ -63,11 +62,11 @@ struct CaptureThumbnailView: View {
             manager.setUse(.hover(capture.id), false)
             manager.setUse(.focus(capture.id), false)
         }
-        // SwiftUI's onDrag reports no drop result, and removing the capture
-        // when the drag starts lost it on a cancelled drag (and tore down the
-        // drag source mid-session). Keep it; the user dismisses it.
+        // Only recognises the drag: `QuickAccessHostingView` replaces this item,
+        // which has to hold something for a drag to begin. The capture stays
+        // here, whatever becomes of the drag.
         .onDrag {
-            dragItemProvider()
+            manager.prepareDrag(capture) ? NSItemProvider(object: "" as NSString) : NSItemProvider()
         }
         .transition(
             .asymmetric(
@@ -134,41 +133,6 @@ struct CaptureThumbnailView: View {
         OverlayIconButton(icon: icon, tooltip: tooltip, action: action)
             .focused($keyboardFocus, equals: icon)
             .accessibilityFocused($voiceOverFocus, equals: icon)
-    }
-
-    private func dragItemProvider() -> NSItemProvider {
-        // Prefer file URL drags when available; external apps usually preserve metadata better.
-        if let savedURL = capture.savedURL {
-            return NSItemProvider(object: savedURL as NSURL)
-        }
-
-        guard let image = capture.resolvedImage() else {
-            return NSItemProvider()
-        }
-        let pointScale = capture.scale > 0 ? capture.scale : 1
-        let nsImage = NSImage(
-            cgImage: image,
-            size: NSSize(
-                width: CGFloat(image.width) / pointScale,
-                height: CGFloat(image.height) / pointScale
-            )
-        )
-        let provider = NSItemProvider(object: nsImage)
-        provider.suggestedName = "Snapper Screenshot"
-
-        // A cancelled drag or a target that accepts NSImage needs no PNG.
-        provider.registerDataRepresentation(forTypeIdentifier: UTType.png.identifier, visibility: .all) { completion in
-            DispatchQueue.global(qos: .userInitiated).async {
-                if let data = ImageUtils.encodedData(image, format: .png, scale: pointScale) {
-                    completion(data, nil)
-                } else {
-                    completion(nil, CocoaError(.fileWriteUnknown))
-                }
-            }
-            return nil
-        }
-
-        return provider
     }
 }
 

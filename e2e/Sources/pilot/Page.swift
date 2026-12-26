@@ -16,6 +16,8 @@ enum Page {
         window.title = "Snapper test page"
         window.hasShadow = ProcessInfo.processInfo.environment["PAGE_SHADOW"] != nil
         window.colorSpace = .sRGB
+        // Text on top of the pattern must not darken the pixels around it.
+        window.hasShadow = text.isEmpty
         window.contentView = text.isEmpty ? PatternView() : TextView(text)
         window.makeKeyAndOrderFront(nil)
         app.activate(ignoringOtherApps: true)
