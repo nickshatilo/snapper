@@ -33,7 +33,9 @@ extension Journey {
             Input.press(kVK_ANSI_T, [.maskControl, .maskAlternate])
             try stage.waitForSelector()
             let released = Input.drag(from: start, to: end)
-            try waitFor("text from \(what) on the clipboard", timeout: 30) { NSPasteboard.general.changeCount != clipboard }
+            try waitFor("text from \(what) on the clipboard", timeout: 30) {
+                NSPasteboard.general.changeCount != clipboard && NSPasteboard.general.string(forType: .string) != nil
+            }
             stage.time("Release to text from \(what)", Date().timeIntervalSince(released))
             let text = NSPasteboard.general.string(forType: .string) ?? ""
             stage.note("From \(what): \(text.replacingOccurrences(of: "\n", with: " / "))")
