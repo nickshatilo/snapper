@@ -23,6 +23,7 @@ let journeys: [Journey] = [
     .scrollList,
     .scrollSafari,
     .copyText,
+    .windowShadow,
 ]
 
 let arguments = Array(CommandLine.arguments.dropFirst())
