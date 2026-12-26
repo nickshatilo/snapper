@@ -11,6 +11,14 @@ final class QuickAccessManager {
     private(set) var unsavedNoticeCount = 0
     private(set) var isSavingAll = false
     var screen: NSScreen? { panel?.screen }
+    /// Whether key presses go to the thumbnails.
+    private(set) var hasKeyboard = false
+    /// Someone asked for that, whether or not they navigate by keyboard
+    /// everywhere, so a thumbnail has to accept it.
+    private(set) var isKeyboardInvited = false
+    private(set) static var isShowingThumbnails = false {
+        didSet { NotificationCenter.default.post(name: .thumbnailsShownOrHidden, object: nil) }
+    }
 
     private struct PendingSave {
         /// What the user asked for meanwhile.
@@ -95,6 +103,14 @@ final class QuickAccessManager {
             self?.restartAutoClose()
         }
         observerTokens.append(autoCloseToken)
+
+        observerTokens.append(NotificationCenter.default.addObserver(
+            forName: .goToThumbnail, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self, let panel = self.panel else { return }
+            self.isKeyboardInvited = true
+            panel.makeKeyAndOrderFront(nil)
+        })
 
         for (name, isOpen) in [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)] {
             observerTokens.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -426,7 +442,12 @@ final class QuickAccessManager {
             let hostingView = QuickAccessHostingView(rootView: contentView)
             hostingView.onDragChange = { [weak self] in self?.setUse(.drag, $0) }
             panel.contentView = hostingView
+            panel.onKeyChange = { [weak self] isKey in
+                self?.hasKeyboard = isKey
+                if !isKey { self?.isKeyboardInvited = false }
+            }
             self.panel = panel
+            Self.isShowingThumbnails = true
         }
 
         let shouldAnimate = panel?.isVisible == true
@@ -437,6 +458,9 @@ final class QuickAccessManager {
     private func hidePanel() {
         panel?.orderOut(nil)
         panel = nil
+        hasKeyboard = false
+        isKeyboardInvited = false
+        Self.isShowingThumbnails = false
     }
 
     private func updatePanelLayout(animated: Bool) {
