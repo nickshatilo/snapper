@@ -46,12 +46,12 @@ final class OverlayUtilityTests: XCTestCase {
         shadow.context.fill(CGRect(x: 32, y: 0, width: 32, height: 48))
         for format in ImageFormat.allCases {
             XCTAssertEqual(ImageFormat(pathExtension: format.fileExtension.uppercased()), format)
-            let data = try XCTUnwrap(ImageUtils.encodedData(shadow.image(), format: format, scale: 2))
-            let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
-            XCTAssertEqual(CGImageSourceGetType(source) as String?, format.contentType.identifier)
+            let url = directory.appendingPathComponent("shadow").appendingPathExtension(format.fileExtension)
+            XCTAssertTrue(ImageUtils.save(shadow.image(), to: url, format: format, scale: 2))
+            assertContentMatchesName(of: url)
             guard format != .jpeg else { continue }
             let drawn = EditorFixTests.Bitmap(width: 64, height: 48)
-            drawn.context.draw(try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil)), in: CGRect(x: 0, y: 0, width: 64, height: 48))
+            drawn.context.draw(try XCTUnwrap(ImageUtils.loadImage(at: url)).image, in: CGRect(x: 0, y: 0, width: 64, height: 48))
             XCTAssertEqual(drawn.pixel(x: 8, y: 24).a, 0, format.displayName)
             XCTAssertEqual(Double(drawn.pixel(x: 56, y: 24).a), 64, accuracy: 3, format.displayName)
             XCTAssertLessThan(drawn.pixel(x: 56, y: 24).r, 4, format.displayName)
