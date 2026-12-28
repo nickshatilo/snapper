@@ -35,8 +35,13 @@ extension Journey {
         }
         /// Waits for it to close, and checks that it waited for five seconds.
         func expectToClose(since start: Date, _ what: String) throws {
-            try waitFor("the thumbnail to close", timeout: 12) { snapper.thumbnails == nil }
-            let seconds = Date().timeIntervalSince(start)
+            // macOS can leave a window out of its list for an instant.
+            var gone: Date?
+            try waitFor("the thumbnail to close", timeout: 12) {
+                gone = snapper.thumbnails == nil ? gone ?? Date() : nil
+                return gone.map { Date().timeIntervalSince($0) > 0.3 } ?? false
+            }
+            let seconds = gone!.timeIntervalSince(start)
             stage.time(what, seconds)
             try expect(seconds > 4, "The thumbnail closed after only \(seconds) s")
         }
