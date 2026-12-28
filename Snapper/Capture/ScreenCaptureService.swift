@@ -137,30 +137,16 @@ final class ScreenCaptureService {
             nativeScale = displayScale(for: window.frame, in: content)
         }
 
-        // macOS squeezes the window, its shadow and the cursor into the size
-        // asked for, so that has to be exactly theirs.
-        var extent = WindowExtent(size: window.frame.size, visible: .null, hasShadow: false)
-        if includeShadow || showsCursor {
-            extent = try await measure(filter, size: window.frame.size, scale: nativeScale, shadow: includeShadow)
-        }
         let scale = retinaScale ? nativeScale : 1.0
-        if showsCursor, let image = try await captureWithCursor(
-            filter, frame: window.frame, extent: extent, nativeScale: nativeScale, scale: scale
+        if includeShadow || showsCursor, let image = try await captureWithRoom(
+            filter, frame: window.frame, nativeScale: nativeScale, scale: scale, shadow: includeShadow, showsCursor: showsCursor
         ) {
             return WindowCapture(image: image, scale: scale)
         }
         let image = try await SCScreenshotManager.captureImage(
-            contentFilter: filter, configuration: Self.windowConfiguration(size: extent.size, scale: scale, shadow: extent.hasShadow)
+            contentFilter: filter, configuration: Self.windowConfiguration(size: window.frame.size, scale: scale, shadow: false)
         )
         return WindowCapture(image: image, scale: scale)
-    }
-
-    private struct WindowExtent {
-        /// With the shadow, in points.
-        var size: CGSize
-        /// The part that isn't transparent, in pixels at the native scale.
-        var visible: CGRect
-        var hasShadow: Bool
     }
 
     private static func windowConfiguration(size: CGSize, scale: CGFloat, shadow: Bool) -> SCStreamConfiguration {
@@ -176,65 +162,94 @@ final class ScreenCaptureService {
         return config
     }
 
+    /// The window with its shadow, the cursor or both, cut out of a picture
+    /// with room around them. Asked for exactly their size, macOS 15 often
+    /// redraws the picture a little blurred, even if nothing has changed.
+    ///
     /// ScreenCaptureKit doesn't say how large a shadow is (`contentRect` leaves
-    /// it out), so compare the window with and without it.
-    private func measure(
-        _ filter: SCContentFilter, size: CGSize, scale: CGFloat, shadow: Bool
-    ) async throws -> WindowExtent {
-        var extent = WindowExtent(size: size, visible: .null, hasShadow: false)
-        let plain = try await SCScreenshotManager.captureImage(
-            contentFilter: filter, configuration: Self.windowConfiguration(size: size, scale: scale, shadow: false)
-        )
-        guard let window = Self.visibleBounds(of: plain) else { return extent }
-        extent.visible = window
-        guard shadow else { return extent }
-
-        // Now and then macOS enlarges the picture to fill the output, though it
-        // isn't asked to. Try again then, and with more room for a huge shadow.
-        for room in [100, 100, 100, 300] as [CGFloat] {
-            let padded = CGSize(width: size.width + 2 * room, height: size.height + 2 * room)
-            let image = try await SCScreenshotManager.captureImage(
-                contentFilter: filter, configuration: Self.windowConfiguration(size: padded, scale: scale, shadow: true)
+    /// it out), so compare the window with and without it. Now and then macOS
+    /// enlarges a picture, or the window changes in between. Try again then.
+    private func captureWithRoom(
+        _ filter: SCContentFilter, frame: CGRect, nativeScale: CGFloat, scale: CGFloat, shadow: Bool, showsCursor: Bool
+    ) async throws -> CGImage? {
+        func capture(room: CGFloat, spread: CGFloat = 0, shadow: Bool, cursor: Bool = false) async throws -> CGImage {
+            let extra = 2 * (room + spread)
+            let config = Self.windowConfiguration(
+                size: CGSize(width: frame.width + extra, height: frame.height + extra), scale: nativeScale, shadow: shadow
             )
-            if let whole = Self.visibleBounds(of: image),
-               let pixels = Self.shadowSpread(window: window, withShadow: whole, room: room * scale) {
-                let spread = (pixels / scale).rounded()
-                return WindowExtent(
-                    size: CGSize(width: size.width + 2 * spread, height: size.height + 2 * spread),
-                    visible: whole, hasShadow: true
-                )
-            }
+            config.showsCursor = cursor
+            return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         }
-        return extent
+
+        func cut(from picture: CGImage, at origin: CGPoint = .zero, spread: CGFloat) -> CGImage? {
+            let size = CGSize(width: frame.width + 2 * spread, height: frame.height + 2 * spread)
+            func pixels(_ scale: CGFloat) -> CGSize {
+                CGSize(width: max(1, (size.width * scale).rounded()), height: max(1, (size.height * scale).rounded()))
+            }
+            return Self.cut(CGRect(origin: origin, size: pixels(nativeScale)), from: picture, size: pixels(scale))
+        }
+
+        // The largest cursor reaches less far. One that stays inside doesn't
+        // change the outline, so it can be in the picture from the start.
+        let pointer = CGEvent(source: nil)?.location ?? CGPoint(x: frame.maxX, y: frame.maxY)
+        let cursorStaysInside = frame.insetBy(dx: 100, dy: 100).contains(pointer)
+        var cursorTries = 6
+        var best: (image: CGImage, shrinkage: CGFloat)?
+        func keep(_ image: CGImage?, _ shrinkage: CGFloat) {
+            if let image, shrinkage < best?.shrinkage ?? .infinity { best = (image, shrinkage) }
+        }
+
+        // The last time with more room, for a huge shadow.
+        for room in [100, 100, 100, 300] as [CGFloat] {
+            let plain = try await capture(room: 0, shadow: false)
+            guard let window = Self.bounds(of: plain) else { break }
+            // Without a shadow, the size is known, and the cursor comes later.
+            let picture = shadow || cursorStaysInside
+                ? try await capture(room: room, shadow: shadow, cursor: showsCursor && cursorStaysInside) : plain
+            guard let whole = Self.bounds(of: picture),
+                  let pixels = Self.shadowSpread(window: window, withShadow: whole, room: room * nativeScale) else { continue }
+            let spread = (pixels / nativeScale).rounded()
+            // How far down the window is depends on its shadow.
+            let down = whole.solid.isNull ? 0 : whole.solid.minY - window.solid.minY
+            let shrinkage = Self.shrinkage(of: window.solid.offsetBy(dx: spread * nativeScale, dy: down), in: whole.solid)
+            guard showsCursor, !cursorStaysInside else {
+                if shrinkage == 0, let image = cut(from: picture, spread: spread) { return image }
+                keep(cut(from: picture, spread: spread), shrinkage)
+                continue
+            }
+
+            // A cursor that reaches past the window counts as part of it.
+            while cursorTries > 0 {
+                cursorTries -= 1
+                let picture = try await capture(room: 100, spread: spread, shadow: shadow, cursor: true)
+                guard let withCursor = Self.bounds(of: picture), let origin = Self.windowOrigin(
+                    visible: whole.visible, withCursor: withCursor.visible, room: 200 * nativeScale,
+                    cursorIsLeft: pointer.x < frame.midX, cursorIsAbove: pointer.y < frame.midY
+                ) else { continue }
+                let shrinkage = max(
+                    shrinkage, Self.shrinkage(of: whole.solid.offsetBy(dx: origin.x, dy: origin.y), in: withCursor.solid)
+                )
+                if shrinkage == 0, let image = cut(from: picture, at: origin, spread: spread) { return image }
+                keep(cut(from: picture, at: origin, spread: spread), shrinkage)
+                break
+            }
+            // Without the cursor is better than nothing.
+            keep(cut(from: picture, spread: spread), 1000 + shrinkage)
+            if cursorTries == 0 { break }
+        }
+        return best?.image
     }
 
-    /// A cursor that reaches past the window counts as part of it. So leave
-    /// room for that, and cut out the window's own part.
-    private func captureWithCursor(
-        _ filter: SCContentFilter, frame: CGRect, extent: WindowExtent, nativeScale: CGFloat, scale: CGFloat
-    ) async throws -> CGImage? {
-        guard !extent.visible.isNull else { return nil }
-        let room: CGFloat = 200
-        let config = Self.windowConfiguration(
-            size: CGSize(width: extent.size.width + room, height: extent.size.height + room),
-            scale: nativeScale, shadow: extent.hasShadow
+    /// How far, in pixels, the solid part of a window falls short of where it
+    /// should reach. A picture that macOS redrew or one of another moment does
+    /// at some side. Reaching further is fine: a cursor or a shadow under
+    /// nearly solid pixels does that. A window without solid pixels passes.
+    static func shrinkage(of expected: CGRect, in found: CGRect) -> CGFloat {
+        guard !expected.isNull else { return 0 }
+        guard !found.isNull else { return .infinity }
+        return max(
+            0, found.minX - expected.minX, expected.maxX - found.maxX, found.minY - expected.minY, expected.maxY - found.maxY
         )
-        config.showsCursor = true
-        let pointer = CGEvent(source: nil)?.location ?? CGPoint(x: frame.maxX, y: frame.maxY)
-        for _ in 0..<4 {
-            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-            guard let whole = Self.visibleBounds(of: image),
-                  let origin = Self.windowOrigin(
-                      visible: extent.visible, withCursor: whole, room: room * nativeScale,
-                      cursorIsLeft: pointer.x < frame.midX, cursorIsAbove: pointer.y < frame.midY
-                  ) else { continue }
-            let size = CGSize(width: (extent.size.width * scale).rounded(), height: (extent.size.height * scale).rounded())
-            return Self.cut(
-                CGRect(origin: origin, size: CGSize(width: extent.size.width * nativeScale, height: extent.size.height * nativeScale)),
-                from: image, size: size
-            )
-        }
-        return nil
     }
 
     /// Where the window starts in a picture with room for the cursor, in
@@ -261,19 +276,27 @@ final class ScreenCaptureService {
     }
 
     /// macOS leaves as much room for the shadow on the left as on the right,
-    /// and puts the picture at the top left. So the middle of what is visible
-    /// moves by the spread, even if the window's own edges are transparent.
+    /// and puts the picture at the top left. So the solid part of the window
+    /// moves by the spread. If it has none, or a shadow below made more of it
+    /// solid, the middle of what is visible does, give or take a half: the
+    /// faintest pixels can be missing on one side.
     /// All in pixels; `nil` if the picture fills its room, so its scale is off.
-    static func shadowSpread(window: CGRect, withShadow whole: CGRect, room: CGFloat) -> CGFloat? {
-        let across = whole.midX - window.midX, down = whole.midY - window.midY
+    static func shadowSpread(window: Bounds, withShadow whole: Bounds, room: CGFloat) -> CGFloat? {
+        let across = whole.visible.midX - window.visible.midX, down = whole.visible.midY - window.visible.midY
         guard min(across, down) >= 0, max(across, down) < room - 2 else { return nil }
-        // The faintest pixels can be missing on one side, which adds a half.
-        return min(across, down)
+        guard !window.solid.isNull, whole.solid.size == window.solid.size else { return min(across, down) }
+        return whole.solid.minX - window.solid.minX
     }
 
-    /// The part of an image that isn't fully transparent, in pixels counting
-    /// down from the top.
-    static func visibleBounds(of image: CGImage) -> CGRect? {
+    struct Bounds {
+        /// The part that isn't fully transparent.
+        var visible: CGRect
+        /// The part that is fully solid; null without any.
+        var solid = CGRect.null
+    }
+
+    /// In pixels counting down from the top.
+    static func bounds(of image: CGImage) -> Bounds? {
         let width = image.width, height = image.height
         guard let context = CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
@@ -284,13 +307,16 @@ final class ScreenCaptureService {
         guard let alpha = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
 
         // From each side inwards, so an ordinary window takes a few lines.
-        func rowIsVisible(_ y: Int) -> Bool { (0..<width).contains { alpha[y * width + $0] > 0 } }
-        guard let top = (0..<height).first(where: rowIsVisible),
-              let bottom = (0..<height).last(where: rowIsVisible) else { return nil }
-        func columnIsVisible(_ x: Int) -> Bool { (top...bottom).contains { alpha[$0 * width + x] > 0 } }
-        guard let left = (0..<width).first(where: columnIsVisible),
-              let right = (0..<width).last(where: columnIsVisible) else { return nil }
-        return CGRect(x: left, y: top, width: right - left + 1, height: bottom - top + 1)
+        func part(atLeast least: UInt8) -> CGRect? {
+            func rowHasSome(_ y: Int) -> Bool { (0..<width).contains { alpha[y * width + $0] >= least } }
+            guard let top = (0..<height).first(where: rowHasSome),
+                  let bottom = (0..<height).last(where: rowHasSome) else { return nil }
+            func columnHasSome(_ x: Int) -> Bool { (top...bottom).contains { alpha[$0 * width + x] >= least } }
+            guard let left = (0..<width).first(where: columnHasSome),
+                  let right = (0..<width).last(where: columnHasSome) else { return nil }
+            return CGRect(x: left, y: top, width: right - left + 1, height: bottom - top + 1)
+        }
+        return part(atLeast: 1).map { Bounds(visible: $0, solid: part(atLeast: 255) ?? .null) }
     }
 
     func captureRect(_ rect: CGRect, retinaScale: Bool = true, showsCursor: Bool = false) async throws -> CGImage {
