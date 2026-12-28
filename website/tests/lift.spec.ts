@@ -323,3 +323,16 @@ test("private details cover, uncover and stay instant from the keyboard", async 
   await expect(button).toHaveText("Cover 3 details");
   expect(new Set(await covers())).toEqual(new Set(["inset(0px 100% 0px 0px)"]));
 });
+
+test("the selection recovers after the page was very narrow", async ({ page }) => {
+  await page.goto("/");
+  const size = () => page.locator("#dimensions").textContent();
+  await page.locator(".scene").scrollIntoViewIfNeeded();
+  await expect(page.locator("#dimensions")).not.toBeEmpty();
+  const before = await size();
+  const viewport = page.viewportSize()!;
+  await page.setViewportSize({ width: 130, height: viewport.height });
+  await expect.poll(size).not.toBe(before);
+  await page.setViewportSize(viewport);
+  await expect.poll(size).toBe(before);
+});
