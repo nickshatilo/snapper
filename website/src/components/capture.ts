@@ -35,6 +35,9 @@ let drag: { id: number, x: number, y: number, corner: string } | undefined;
 
 const initial = { left: .28, top: .135, width: .44, height: .44 };
 let box = { ...initial };
+// What someone chose, or the start. A small page squeezes the box, and this
+// brings it back once there is room again.
+let chosen = { ...initial };
 const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
 
 // Map the normalized window to the centered, cover-fitted source image.
@@ -95,6 +98,7 @@ function adjust(dx: number, dy: number, corner: string) {
       box.height = clamp(box.height + dy, minHeight, limit - box.top);
     }
   }
+  chosen = { ...box };
   drawFrame();
 }
 
@@ -156,7 +160,7 @@ frame.addEventListener("lostpointercapture", () => {
 });
 frame.addEventListener("keydown", event => {
   if (event.key === "Escape" && timer === undefined) {
-    box = { ...initial };
+    chosen = { ...initial };
     fitFrame();
   } else if (event.key === "Enter") {
     event.preventDefault();
@@ -174,6 +178,7 @@ art.addEventListener("load", drawFrame);
 function fitFrame() {
   if (!scene.clientWidth || !scene.clientHeight) return;
   const { top, bottom, minHeight, minWidth } = limits();
+  box = { ...chosen };
   box.width = clamp(box.width, minWidth, 1);
   box.height = clamp(box.height, minHeight, bottom - top);
   box.top = clamp(box.top, top, bottom - box.height);

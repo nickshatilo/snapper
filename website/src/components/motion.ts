@@ -31,7 +31,7 @@ const reveal = new IntersectionObserver(entries => {
     }
   }
 }, { threshold: .22 });
-document.querySelectorAll("#shortcuts, .controls, #tools fieldset, .workflow > div").forEach(el => reveal.observe(el));
+document.querySelectorAll("#shortcuts, .controls, #tools fieldset, .message .window, .workflow > div").forEach(el => reveal.observe(el));
 
 document.querySelectorAll("details").forEach(details => {
   details.addEventListener("toggle", () => {
