@@ -57,8 +57,17 @@ extension Journey {
 
         Input.press(kVK_ANSI_S, [.maskCommand, .maskShift])
         try waitForSavePanel("plan edited.tiff")
-        Input.press(kVK_ANSI_A, .maskCommand)
-        Input.type("plan.tiff")
+        // On a slow Mac the panel can miss the first letters, and then it would
+        // save under another name.
+        // It shows the name with or without its extension.
+        func isNamed() -> Bool { ["plan.tiff", "plan"].contains { snapper.find($0, role: kAXTextFieldRole) != nil } }
+        for _ in 0..<3 where !isNamed() {
+            Input.press(kVK_ANSI_A, .maskCommand)
+            Input.pause(0.3)
+            Input.type("plan.tiff")
+            Input.pause(0.5)
+        }
+        try expect(isNamed(), "The save panel didn't take the name")
         Input.press(kVK_Return)
         _ = try snapper.wait(for: "Replace", role: kAXButtonRole, timeout: 10)
         try expect(try Data(contentsOf: file("plan.tiff")) == original, "The original was replaced without asking")

@@ -113,7 +113,7 @@ jobs:
       - name: Run the journeys
         run: |
           chmod +x candidate/pilot
-          candidate/pilot run --out results
+          e2e/ci/run-watched.sh
       - name: Keep crash reports
         if: always()
         run: |
